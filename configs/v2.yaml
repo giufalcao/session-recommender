@@ -1,0 +1,14 @@
+# v1_1 plus a LightGBM ranker that reorders the candidates.
+name: v2
+matrices:
+  clicks: {window_hours: 24, weighting: time_gap, neighbors_per_item: 20}
+  carts_orders: {window_hours: 24, weighting: event_type, neighbors_per_item: 15}
+  buy_to_buy: {window_hours: 336, weighting: uniform, neighbors_per_item: 15, only_buys: true}
+  buy_forward: {window_hours: 24, weighting: time_gap, neighbors_per_item: 20, only_buy_neighbors: true, forward_only: true}
+ranker:
+  neighbors_per_item: 40
+  learning_rate: 0.05
+  max_trees: 400
+  num_leaves: 63
+  click_training_sessions: 150000
+  max_sessions_per_model: 200000

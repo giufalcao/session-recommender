@@ -1,0 +1,7 @@
+# A/B test of v2 against v1_1. The limits and the sample size are placeholders until Giulia sets them.
+name: v1_1_vs_v2
+treatment_share: 0.5
+sessions_per_variant: 100000
+max_p95_latency_ms: 100
+max_error_rate: 0.01
+max_popular_share_increase: 0.05

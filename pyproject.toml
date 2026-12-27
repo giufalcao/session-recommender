@@ -1,0 +1,47 @@
+[project]
+name = "session-recommender"
+version = "0.1.0"
+description = "Session-based recommender: batch pipeline, API and A/B test"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "httpx",
+    "lightgbm",
+    "numpy",
+    "polars",
+    "pydantic>=2",
+    "pyyaml",
+    "uvicorn",
+]
+
+[project.scripts]
+session-recommender = "session_recommender.cli:main"
+
+[dependency-groups]
+dev = ["mypy", "pytest", "ruff", "types-pyyaml"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/session_recommender"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests", "parity"]
+
+[[tool.mypy.overrides]]
+module = "lightgbm.*"
+ignore_missing_imports = true
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]

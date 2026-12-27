@@ -1,0 +1,7 @@
+# v1 plus a time-gap weight for clicks and a matrix of what is bought next.
+name: v1_1
+matrices:
+  clicks: {window_hours: 24, weighting: time_gap, neighbors_per_item: 20}
+  carts_orders: {window_hours: 24, weighting: event_type, neighbors_per_item: 15}
+  buy_to_buy: {window_hours: 336, weighting: uniform, neighbors_per_item: 15, only_buys: true}
+  buy_forward: {window_hours: 24, weighting: time_gap, neighbors_per_item: 20, only_buy_neighbors: true, forward_only: true}

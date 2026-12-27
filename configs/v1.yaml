@@ -1,0 +1,6 @@
+# First co-visitation version. Reference for v1_1 in the offline evaluation.
+name: v1
+matrices:
+  clicks: {window_hours: 24, weighting: recency, neighbors_per_item: 20}
+  carts_orders: {window_hours: 24, weighting: event_type, neighbors_per_item: 15}
+  buy_to_buy: {window_hours: 336, weighting: uniform, neighbors_per_item: 15, only_buys: true}
