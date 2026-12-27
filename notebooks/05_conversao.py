@@ -9,35 +9,35 @@
 # ---
 
 # %% [markdown]
-# # OTTO V2.1: features de conversão no ranker
+# # OTTO V2.1: conversion features in the ranker
 #
-# **Série OTTO, notebook 5 de 5** · anterior: [04 · V2 ranker](04_ranker.py) · próximo: ainda não há
+# **OTTO series, notebook 5 of 5** · previous: [04 · V2 ranker](04_ranker.py) · next: none yet
 #
-# > **Versão corrigida (23/12/2026).** Nas versões anteriores, um bug no filtro das últimas 30 ações deixava fora das matrizes toda
-# > sessão com menos de 30 eventos. Este run usa as matrizes novas.
+# > **Corrected version (2026-12-23).** In earlier versions, a bug in the last-30-actions filter left out of the matrices every
+# > session with fewer than 30 events. This run uses the new matrices.
 #
-# **Ponto de partida** ([notebook 04](04_ranker.py)): o ranker V2 é avaliado
-# na metade da validação que ele não viu no treino. Carts e orders somam 90% do peso da nota, então o alvo é **compras**.
+# **Starting point** ([notebook 04](04_ranker.py)): the V2 ranker is evaluated
+# on the half of validation it did not see in training. Carts and orders add up to 90% of the score weight, so the target is **purchases**.
 #
-# **Hipótese:** o V2 sabe *quando* um item foi visto, mas não sabe se aquele item *costuma ser comprado*. Dois itens vistos
-# há um minuto recebem quase as mesmas features, mesmo que um vire compra 10 vezes mais que o outro.
+# **Hypothesis:** V2 knows *when* an item was seen, but not whether that item *is usually bought*. Two items seen
+# a minute ago get almost the same features, even if one becomes a purchase 10 times more than the other.
 #
-# **O que testo**, dois grupos de features:
+# **What I test**, two groups of features:
 #
-# | Grupo | Pergunta que responde | De onde vem |
+# | Group | Question it answers | Where it comes from |
 # |---|---|---|
-# | A · conversão do item | este item costuma ir para o carrinho? e do carrinho para o pedido? está em alta? | só semanas **anteriores** à validação |
-# | B · sessão × item | a pessoa voltou ao item em outra visita? quanto tempo ficou nele? foi ao carrinho há quanto tempo? | parte visível da sessão |
+# | A · item conversion | does this item usually go to the cart? and from the cart to the order? is it trending? | only weeks **before** validation |
+# | B · session × item | did the person return to the item in another visit? how long did they stay on it? how long ago did it go to the cart? | visible part of the session |
 #
-# **Regra de decisão, escrita antes de rodar.** A comparação principal é uma só: V2.1 (V2 + A + B) contra V2. Adoto a V2.1 se:
+# **Decision rule, written before running.** There is a single main comparison: V2.1 (V2 + A + B) against V2. I adopt V2.1 if:
 #
-# 1. o intervalo de 95% do ganho (bootstrap pareado por sessão) ficar todo acima de zero; **e**
-# 2. o ganho em carts e orders for positivo nas três sementes de treino. O bootstrap só mede o acaso das sessões; treinar de
-#    novo com outra semente também muda a nota, e um ganho menor que essa variação não vale nada.
+# 1. the 95% interval of the gain (paired bootstrap by session) lies entirely above zero; **and**
+# 2. the gain in carts and orders is positive with all three training seeds. The bootstrap only measures the chance of sessions; training
+#    again with another seed also changes the score, and a gain smaller than that variation is worth nothing.
 #
-# Os grupos A e B sozinhos servem para entender de onde vem o ganho, não para decidir.
+# Groups A and B alone serve to understand where the gain comes from, not to decide.
 #
-# **Escopo:** só validação local, sem submissão.
+# **Scope:** local validation only, no submission.
 
 # %% [markdown]
 # ## 1. Setup
@@ -76,12 +76,12 @@ TYPE2ID = {t: i for i, t in enumerate(TYPES)}
 TYPE_WEIGHT = {0: 1.0, 1: 6.0, 2: 3.0}
 HOUR = 3600
 
-V1_TOPK = {"carts_orders": 15, "buy2buy": 15, "clicks_decay": 20, "buy_forward": 20}   # regras V1.1
-N_HIST, N_NB = 40, 40              # candidatos: até 40 do histórico + 40 vizinhos de clicks + 40 de compra
+V1_TOPK = {"carts_orders": 15, "buy2buy": 15, "clicks_decay": 20, "buy_forward": 20}   # V1.1 rules
+N_HIST, N_NB = 40, 40              # candidates: up to 40 from history + 40 click neighbors + 40 buy neighbors
 N_CHUNKS = int(os.environ.get("OTTO_N_CHUNKS", 8))
-TRAIN_CLICK_SESS = int(os.environ.get("OTTO_TRAIN_CLICK_SESS", 150_000))   # sessões sorteadas para o modelo de clicks
-MAX_TRAIN_SESS = int(os.environ.get("OTTO_MAX_TRAIN_SESS", 200_000))       # teto de sessões por modelo
-SEEDS = [42, 43, 44]               # sementes de treino para carts e orders
+TRAIN_CLICK_SESS = int(os.environ.get("OTTO_TRAIN_CLICK_SESS", 150_000))   # sessions drawn for the click model
+MAX_TRAIN_SESS = int(os.environ.get("OTTO_MAX_TRAIN_SESS", 200_000))       # cap of sessions per model
+SEEDS = [42, 43, 44]               # training seeds for carts and orders
 N_BOOT = int(os.environ.get("OTTO_N_BOOT", 200))
 LGB_PARAMS = dict(
     objective="lambdarank", metric="ndcg", n_estimators=int(os.environ.get("OTTO_N_TREES", 400)),
@@ -93,7 +93,7 @@ pl.Config.set_tbl_rows(30)
 pl.Config.set_thousands_separator(".")
 pl.Config.set_decimal_separator(",")
 print(f"Python {platform.python_version()} · polars {pl.__version__} · lightgbm {lgb.__version__}")
-print(f"CPUs: {os.cpu_count()} · RAM total: {psutil.virtual_memory().total / 1e9:.1f} GB")
+print(f"CPUs: {os.cpu_count()} · total RAM: {psutil.virtual_memory().total / 1e9:.1f} GB")
 
 # %%
 STEP_LOG: list[dict] = []
@@ -108,8 +108,8 @@ def step(name: str):
     dt = time.perf_counter() - t0
     rss = proc.memory_info().rss / 1e9
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1024 if platform.system() == "Linux" else 1) / 1e9
-    STEP_LOG.append({"etapa": name, "segundos": round(dt, 1), "rss_gb": round(rss, 2), "pico_gb": round(peak, 2)})
-    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · pico até aqui {peak:,.2f} GB")
+    STEP_LOG.append({"step": name, "seconds": round(dt, 1), "rss_gb": round(rss, 2), "peak_gb": round(peak, 2)})
+    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · peak so far {peak:,.2f} GB")
 
 
 COLORS = {"clicks": "#257de0", "carts": "#f47230", "orders": "#00b894"}
@@ -139,11 +139,11 @@ def br(x: float, n: int = 4, sinal: bool = False) -> str:
 
 
 # %% [markdown]
-# ## 2. Dados, validação e matrizes
+# ## 2. Data, validation and matrices
 #
-# Dados, split e métrica são cópias exatas dos notebooks anteriores. As matrizes de 40 vizinhos vêm prontas do
-# notebook 03, anexado como fonte: o split é determinístico, então elas correspondem a esta mesma validação. A conferência
-# está na seção 3: as regras V1.1 têm de repetir a nota do notebook 03.
+# Data, split and metric are exact copies of the earlier notebooks. The 40-neighbor matrices come ready from
+# notebook 03, attached as a source: the split is deterministic, so they match this same validation. The check
+# is in section 3: the V1.1 rules have to repeat the score of notebook 03.
 
 # %%
 JSON_SCHEMA = {
@@ -184,30 +184,30 @@ def jsonl_to_events(path: Path) -> pl.DataFrame:
 def load_events(name: str) -> pl.DataFrame:
     hits = sorted(INPUT_DIR.rglob(f"otto_{name}.parquet"))
     if hits:
-        print(f"{name}: Parquet do notebook 01 em {hits[0]}")
+        print(f"{name}: Parquet from notebook 01 at {hits[0]}")
         return pl.read_parquet(hits[0])
     src = sorted(INPUT_DIR.rglob(f"{name}.jsonl"))
-    assert src, f"nem otto_{name}.parquet nem {name}.jsonl encontrados em {INPUT_DIR}"
+    assert src, f"neither otto_{name}.parquet nor {name}.jsonl found in {INPUT_DIR}"
     print(f"{name}: convertendo {src[0]}")
     return jsonl_to_events(src[0])
 
 
 def previous(name: str) -> dict:
     hits = sorted(INPUT_DIR.rglob(name))
-    assert hits, f"{name} não encontrado: anexe o notebook anterior como fonte"
+    assert hits, f"{name} not found: attach the previous notebook as a source"
     return json.loads(hits[0].read_text())
 
 
 PREV3 = previous("results_v11.json")
-assert set(PREV3["adotadas"]) == {"A3", "A4"}, f"a V1.1 deste notebook é A3 + A4, mas o 03 adotou {PREV3['adotadas']}"
-REF_V11 = {r["variante"]: r["nota"] for r in PREV3["resultados"]}["V1.1"]
-REF_HALF = {r["modelo"]: r["score"] for r in previous("results_v2.json")["mesma_metade"]}
+assert set(PREV3["adopted"]) == {"A3", "A4"}, f"the V1.1 of this notebook is A3 + A4, but 03 adopted {PREV3['adopted']}"
+REF_V11 = {r["variant"]: r["total score"] for r in PREV3["results"]}["V1.1"]
+REF_HALF = {r["model"]: r["score"] for r in previous("results_v2.json")["same_half"]}
 
 
-with step("carregar dados"):
+with step("load data"):
     train = load_events("train")
     test = load_events("test")
-print(f"train: {fmt_int(train.height)} eventos · test: {fmt_int(test.height)} eventos")
+print(f"train: {fmt_int(train.height)} events · test: {fmt_int(test.height)} events")
 
 
 # %%
@@ -259,22 +259,22 @@ def recall_at_k(preds: pl.DataFrame, labels: pl.DataFrame, k: int = K, truncate:
 
 
 
-with step("split temporal + rótulos"):
+with step("time split + labels"):
     local_train, local_val_full, split_ts = temporal_split(train, TEST_DAYS)
     local_val, local_labels, _ = truncate_and_label(local_val_full, SEED)
     del local_val_full, train, test
     gc.collect()
-print(f"validação: {fmt_int(local_val['session'].n_unique())} sessões")
+print(f"validation: {fmt_int(local_val['session'].n_unique())} sessions")
 REAL_DATA = local_val["session"].n_unique() > 1_000_000
 
 # %% [markdown]
-# ### 2.1 Conversão por item, só com o passado
+# ### 2.1 Conversion per item, from the past only
 #
-# A unidade é a **sessão**: de cada 100 sessões que tocaram o item, quantas o puseram no carrinho e quantas o compraram.
-# Contar eventos inflaria itens que alguém clicou dez vezes.
+# The unit is the **session**: out of every 100 sessions that touched the item, how many put it in the cart and how many ordered it.
+# Counting events would inflate items someone clicked ten times.
 #
-# Um item com 1 sessão e 1 compra não converte 100%. Por isso cada taxa é puxada para a média geral, como se o item já
-# tivesse `M` sessões com a taxa média: com poucas sessões vale a média; com muitas, vale o próprio item.
+# An item with 1 session and 1 purchase does not convert 100%. So each rate is pulled toward the overall average, as if the item already
+# had `M` sessions with the average rate: with few sessions the average counts; with many, the item itself counts.
 
 # %%
 M = 20.0
@@ -282,7 +282,7 @@ M = 20.0
 
 def item_conversion(events: pl.DataFrame, end_ts: int, n_chunks: int = 8) -> tuple[pl.DataFrame, dict]:
     parts = []
-    for c in range(n_chunks):                 # por blocos de sessões: o par sessão × item não cabe folgado na memória
+    for c in range(n_chunks):                 # by blocks of sessions: the session × item pair does not fit comfortably in memory
         pair = events.filter(pl.col("session") % n_chunks == c).group_by("session", "aid").agg(
             clicks=(pl.col("type") == 0).sum(), cart=(pl.col("type") == 1).any(), order=(pl.col("type") == 2).any(),
             recent=(pl.col("ts") >= end_ts - 7 * 86_400).any(),
@@ -305,11 +305,11 @@ def item_conversion(events: pl.DataFrame, end_ts: int, n_chunks: int = 8) -> tup
     return out, prior
 
 
-with step("conversão por item"):
-    assert local_train["ts"].max() < split_ts <= local_val["ts"].min(), "a conversão não pode ver a semana de validação"
+with step("conversion per item"):
+    assert local_train["ts"].max() < split_ts <= local_val["ts"].min(), "conversion cannot see the validation week"
     ITEM_CV, CV_PRIOR = item_conversion(local_train, split_ts)
 
-# conferência contra um cálculo direto em Python, em itens sorteados
+# check against a direct computation in Python, on random items
 probe = ITEM_CV.filter(pl.col("past_sess").is_between(5, 500)).sort("aid").sample(n=20, seed=SEED)["aid"].to_list()
 by_pair: dict = {}
 for sess_, aid_, ts_, ty_ in local_train.filter(pl.col("aid").is_in(probe)).select("session", "aid", "ts", "type").iter_rows():
@@ -322,8 +322,8 @@ for a, cv_c, cv_o, cv_co in ITEM_CV.filter(pl.col("aid").is_in(probe)).select("a
     assert np.allclose([cv_c, cv_o, cv_co], want, rtol=1e-4), (a, want)
 del local_train, by_pair
 gc.collect()
-print(f"{fmt_int(ITEM_CV.height)} itens · conferido em {len(probe)} itens")
-print("taxas gerais:", {k: round(v, 4) for k, v in CV_PRIOR.items()})
+print(f"{fmt_int(ITEM_CV.height)} items · checked on {len(probe)} items")
+print("overall rates:", {k: round(v, 4) for k, v in CV_PRIOR.items()})
 display(ITEM_CV.filter(pl.col("past_sess") >= 100).select(
     pl.col("cv_cart", "cv_order", "cv_cart_order").quantile(0.1).name.suffix(" p10"),
     pl.col("cv_cart", "cv_order", "cv_cart_order").quantile(0.9).name.suffix(" p90")).with_columns(pl.all().round(4)))
@@ -331,31 +331,31 @@ display(ITEM_CV.filter(pl.col("past_sess") >= 100).select(
 # %%
 def load_matrix(name: str, topk: int = 40) -> pl.DataFrame:
     hits = sorted(INPUT_DIR.rglob(f"covisit_{name}.parquet"))
-    assert hits, f"covisit_{name}.parquet não encontrado: anexe o notebook 03 como fonte"
+    assert hits, f"covisit_{name}.parquet not found: attach notebook 03 as a source"
     return pl.read_parquet(hits[0]).filter(pl.col("rank") < topk)
 
 
-with step("carregar matrizes"):
+with step("load matrices"):
     MATS40 = {n: load_matrix(n) for n in V1_TOPK}
 for n, m in MATS40.items():
-    print(f"  {n}: {fmt_int(m.height)} linhas")
+    print(f"  {n}: {fmt_int(m.height)} rows")
 
 # %% [markdown]
-# ## 3. Regras V1.1 (referência)
+# ## 3. V1.1 rules (reference)
 #
-# Mesmo código do notebook 03. A V1.1 usa `clicks_decay` no lugar de `clicks` e a matriz `buy_forward` como votos extras.
+# Same code as notebook 03. V1.1 uses `clicks_decay` instead of `clicks` and the `buy_forward` matrix as extra votes.
 
 # %%
 def history_frames(visible: pl.DataFrame) -> pl.DataFrame:
-    """Por sessão: lista por recência, número de itens únicos e scores ponderados (cauda longa)."""
+    """Per session: list by recency, number of unique items and weighted scores (long tail)."""
     n = pl.len().over("session")
     pos = pl.int_range(pl.len()).over("session")
     frac = pos / (n - 1).clip(lower_bound=1)
     tw = pl.col("type").replace_strict(TYPE_WEIGHT, return_dtype=pl.Float64)
     ev = visible.with_columns(
         pos=pos,
-        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) da referência
-        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) da referência
+        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) from the reference
+        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) from the reference
     )
     per_aid = ev.group_by("session", "aid").agg(
         last=pl.col("pos").max(), w_click=pl.col("w_click").sum(), w_buy=pl.col("w_buy").sum(),
@@ -456,7 +456,7 @@ def as_rule_mats(mats: dict, topk: dict) -> dict:
 
 pop_clicks_val = popular(local_val, 0)
 pop_orders_val = popular(local_val, 2)
-with step("regras V1.1"):
+with step("V1.1 rules"):
     rule_mats = as_rule_mats(MATS40, V1_TOPK)
     preds_rules = apply_rules(candidate_pools_chunked(local_val, rule_mats), pop_clicks_val, pop_orders_val)
     rec_rules_full = recall_at_k(preds_rules, local_labels)
@@ -466,10 +466,10 @@ if REAL_DATA:
     assert abs(rec_rules_full["score"] - REF_V11) < 5e-4, (rec_rules_full, REF_V11)
 
 # %% [markdown]
-# ## 4. Metades de treino e de avaliação
+# ## 4. Training and evaluation halves
 #
-# A divisão é por sessão (`hash` da sessão), então nenhuma sessão aparece nas duas metades. Para o treino, uso as sessões
-# com rótulo de cart ou order (todas) e uma amostra das demais para o modelo de clicks.
+# The split is by session (`hash` of the session), so no session appears in both halves. For training, I use the sessions
+# with a cart or order label (all of them) and a sample of the others for the click model.
 
 # %%
 val_sessions = local_val.select(pl.col("session").unique())
@@ -482,15 +482,15 @@ buy_label_ids = (local_labels.filter(pl.col("type") != "clicks").select("session
 other_ids = train_ids_all.join(buy_label_ids, on="session", how="anti")
 other_ids = other_ids.sample(n=min(TRAIN_CLICK_SESS, other_ids.height), seed=SEED)
 train_ids = pl.concat([buy_label_ids, other_ids])
-print(f"avaliação: {fmt_int(eval_ids.height)} sessões · treino: {fmt_int(train_ids.height)} sessões "
-      f"({fmt_int(buy_label_ids.height)} com rótulo de compra + {fmt_int(other_ids.height)} sorteadas)")
+print(f"evaluation: {fmt_int(eval_ids.height)} sessions · training: {fmt_int(train_ids.height)} sessions "
+      f"({fmt_int(buy_label_ids.height)} with a buy label + {fmt_int(other_ids.height)} drawn)")
 
 # %% [markdown]
-# ## 5. Candidatos e features
+# ## 5. Candidates and features
 #
-# Os candidatos e as 30 features do V2 são cópia exata do notebook 04. As 14 novas entram ao lado delas.
+# The candidates and the 30 features of V2 are an exact copy of notebook 04. The 14 new ones go alongside them.
 #
-# **Visita:** um intervalo de mais de 30 min sem eventos abre uma visita nova dentro da mesma sessão (as sessões do OTTO
+# **Visit:** a gap of more than 30 min without events opens a new visit within the same session (OTTO sessions
 # duram dias).
 
 # %%
@@ -586,7 +586,7 @@ def session_item(visible: pl.DataFrame) -> pl.DataFrame:
     ).with_columns(visit=(pl.col("gap") > VISIT_GAP).cast(pl.Int32).cum_sum().over("session")).with_columns(
         last_visit=pl.col("visit").max().over("session"))
     return ev.group_by("session", "aid", maintain_order=True).agg(
-        dwell=pl.col("stay").fill_null(0).clip(upper_bound=VISIT_GAP).sum(),        # tempo até o próximo evento
+        dwell=pl.col("stay").fill_null(0).clip(upper_bound=VISIT_GAP).sum(),        # time until the next event
         span=pl.col("ts").max() - pl.col("ts").min(),
         n_visits=pl.col("visit").n_unique(),
         in_last_visit=(pl.col("visit").max() == pl.col("last_visit").first()).cast(pl.Int8),
@@ -605,7 +605,7 @@ def build_all(visible: pl.DataFrame, mats: dict) -> pl.DataFrame:
     return df.select("session", "aid", pl.col(FEATS_ALL).cast(pl.Float32))
 
 
-# conferência do grupo B contra laços em Python, em sessões sorteadas com pelo menos 3 eventos
+# check of group B against Python loops, on random sessions with at least 3 events
 multi = local_val.group_by("session").len().filter(pl.col("len") >= 3).sort("session")
 chk = local_val.join(multi.sample(n=min(300, multi.height), seed=SEED), on="session", how="semi")
 got = {(r["session"], r["aid"]): r for r in session_item(chk).iter_rows(named=True)}
@@ -623,7 +623,7 @@ for (sid,), g in chk.partition_by("session", as_dict=True, maintain_order=True).
             w["dwell"], w["last"] - w["first"], len(w["vis"]), int(visit in w["vis"]), w["ty"]), (sid, a, r, w)
         assert r["secs_since_cart"] == (None if w["cart"] is None else rows[-1][1] - w["cart"]), (sid, a, r, w)
 assert not got
-print(f"features de sessão × item conferidas em {chk['session'].n_unique()} sessões")
+print(f"session × item features checked on {chk['session'].n_unique()} sessions")
 
 
 def add_targets(df: pl.DataFrame) -> pl.DataFrame:
@@ -641,45 +641,45 @@ def chunked(ids: pl.DataFrame, fn, n_chunks: int = N_CHUNKS):
         gc.collect()
 
 
-with step("features (treino)"):
+with step("features (training)"):
     TRAIN = pl.concat(list(chunked(train_ids, lambda v: add_targets(build_all(v, MATS40)))))
-print(f"linhas de treino: {fmt_int(TRAIN.height)} · features: {len(FEATS)} do V2 + {len(FEATS_A)} do grupo A + {len(FEATS_B)} do grupo B")
+print(f"training rows: {fmt_int(TRAIN.height)} · features: {len(FEATS)} from V2 + {len(FEATS_A)} from group A + {len(FEATS_B)} from group B")
 
 # %% [markdown]
-# ### 5.1 A hipótese faz sentido nos dados?
+# ### 5.1 Does the hypothesis make sense in the data?
 #
-# Antes de treinar: entre os itens **já vistos** na sessão, a taxa de conversão passada separa os que viram pedido?
-# Olho só a metade de treino, para não escolher nada com base na avaliação.
+# Before training: among items **already seen** in the session, does past conversion rate separate those that become orders?
+# I look only at the training half, so as not to choose anything based on evaluation.
 
 # %%
 seen = TRAIN.filter((pl.col("in_hist") == 1) & (pl.col("past_sess") >= 20)).select("cv_order", "n_visits", "y_carts", "y_orders")
-quint = seen.with_columns(faixa=pl.col("cv_order").qcut(5, labels=["1 (menor)", "2", "3", "4", "5 (maior)"], allow_duplicates=True)).group_by(
-    "faixa").agg(pares=pl.len(), conversao_media=pl.col("cv_order").mean(), vira_cart=pl.col("y_carts").mean(),
-                 vira_order=pl.col("y_orders").mean()).sort("conversao_media")
+quint = seen.with_columns(band=pl.col("cv_order").qcut(5, labels=["1 (smallest)", "2", "3", "4", "5 (largest)"], allow_duplicates=True)).group_by(
+    "band").agg(pairs=pl.len(), mean_conversion=pl.col("cv_order").mean(), becomes_cart=pl.col("y_carts").mean(),
+                 becomes_order=pl.col("y_orders").mean()).sort("mean_conversion")
 display(quint.with_columns(pl.col(pl.Float64, pl.Float32).round(4)))
-by_visits = seen.group_by(visitas=pl.col("n_visits").clip(upper_bound=4).cast(pl.Int32)).agg(
-    pares=pl.len(), vira_cart=pl.col("y_carts").mean(), vira_order=pl.col("y_orders").mean()).sort("visitas")
+by_visits = seen.group_by(visits=pl.col("n_visits").clip(upper_bound=4).cast(pl.Int32)).agg(
+    pairs=pl.len(), becomes_cart=pl.col("y_carts").mean(), becomes_order=pl.col("y_orders").mean()).sort("visits")
 display(by_visits.with_columns(pl.col(pl.Float64).round(4)))
 del seen
 
 # %% [markdown]
-# ## 6. Treino
+# ## 6. Training
 #
-# Mesmos parâmetros, sessões e parada antecipada do V2; só mudam as colunas e a semente. Clicks treina uma vez por conjunto,
-# porque pesa 0,1 na nota e não é o alvo. Carts e orders treinam com três sementes no V2 e na V2.1.
+# Same parameters, sessions and early stopping as V2; only the columns and the seed change. Clicks trains once per set,
+# because it weighs 0.1 in the score and is not the target. Carts and orders train with three seeds in V2 and in V2.1.
 
 # %%
 SETS = {"V2": FEATS, "V2 + A": FEATS + FEATS_A, "V2 + B": FEATS + FEATS_B, "V2.1": FEATS_ALL}
 PLAN = [(v, t, sd) for t in TYPES for v in SETS for sd in SEEDS
         if (sd == SEED and (t != "clicks" or v in ("V2", "V2.1"))) or (t != "clicks" and v in ("V2", "V2.1"))]
 MODELS, TRAIN_INFO = {}, []
-TRAIN_FILE = WORK_DIR / "treino_tmp.parquet"      # em disco, para a tabela inteira não ocupar memória durante o treino
+TRAIN_FILE = WORK_DIR / "train_tmp.parquet"      # on disk, so the whole table does not occupy memory during training
 TRAIN.write_parquet(TRAIN_FILE)
 del TRAIN
 gc.collect()
 for t in TYPES:
     y = f"y_{t}"
-    with step(f"treino {t} ({sum(p[1] == t for p in PLAN)} modelos)"):
+    with step(f"training {t} ({sum(p[1] == t for p in PLAN)} models)"):
         pos_sess = pl.read_parquet(TRAIN_FILE, columns=["session", y]).filter(pl.col(y) > 0).select("session").unique().sort("session")
         pos_sess = pos_sess.sample(n=min(MAX_TRAIN_SESS, pos_sess.height), seed=SEED)
         d = pl.scan_parquet(TRAIN_FILE).join(pos_sess.lazy(), on="session", how="semi").collect().sort("session", maintain_order=True)
@@ -694,8 +694,8 @@ for t in TYPES:
             m.fit(tr.select(SETS[v]).to_numpy(), y_tr, group=g_tr, eval_set=[(va.select(SETS[v]).to_numpy(), y_va)],
                   eval_group=[g_va], eval_at=[20], callbacks=[lgb.early_stopping(30, verbose=False)])
             MODELS[v, t, sd] = m
-            TRAIN_INFO.append({"modelo": v, "tipo": t, "semente": sd, "árvores": m.best_iteration_,
-                               "ndcg@20 (validação interna)": m.best_score_["valid_0"]["ndcg@20"],
+            TRAIN_INFO.append({"model": v, "type": t, "seed": sd, "trees": m.best_iteration_,
+                               "ndcg@20 (internal validation)": m.best_score_["valid_0"]["ndcg@20"],
                                "segundos": round(time.perf_counter() - t0, 1)})
             gc.collect()
         del tr, va
@@ -704,10 +704,10 @@ display(pl.DataFrame(TRAIN_INFO))
 TRAIN_FILE.unlink()
 
 # %% [markdown]
-# ## 7. Avaliação na outra metade
+# ## 7. Evaluation on the other half
 #
-# O recall de um tipo só depende das sessões com rótulo daquele tipo. Por isso cada modelo pontua só essas sessões: a nota
-# é a mesma, com bem menos cálculo.
+# The recall of a type depends only on the sessions with a label of that type. So each model scores only those sessions: the score
+# is the same, with much less computation.
 
 # %%
 labels_eval = local_labels.join(eval_ids, on="session", how="semi")
@@ -727,11 +727,11 @@ def rank_chunk(visible: pl.DataFrame) -> list[pl.DataFrame]:
                 out.append(ids.with_columns(score=pl.Series(m.predict(f.select(SETS[v]).to_numpy())))
                            .sort(["session", "score"], descending=[False, True])
                            .group_by("session", maintain_order=True).agg(pl.col("aid").head(K).alias("pred"))
-                           .select("session", "pred", type=pl.lit(t), modelo=pl.lit(v), semente=pl.lit(sd)))
+                           .select("session", "pred", type=pl.lit(t), model=pl.lit(v), seed=pl.lit(sd)))
     return out
 
 
-with step("avaliação"):
+with step("evaluation"):
     ranked = pl.concat([x for part in chunked(eval_ids, rank_chunk) for x in part])
 
 base = (labels_eval.select("session", "type", denom=pl.col("gt").list.len().clip(upper_bound=K))
@@ -756,10 +756,10 @@ def recalls(hits, w=None):
 
 
 def model_hits(v: str, sd: int) -> np.ndarray:
-    """Acertos por linha. Tipo sem modelo próprio usa o do V2 (clicks de A, B e das outras sementes)."""
+    """Hits per row. A type without its own model uses V2's (clicks of A, B and of the other seeds)."""
     picks = [(v if (v, t, sd) in MODELS else (v if (v, t, SEED) in MODELS else "V2"),
               t, sd if (v, t, sd) in MODELS else SEED) for t in TYPES]
-    lists = pl.concat([ranked.filter((pl.col("modelo") == a) & (pl.col("type") == t) & (pl.col("semente") == b)) for a, t, b in picks])
+    lists = pl.concat([ranked.filter((pl.col("model") == a) & (pl.col("type") == t) & (pl.col("seed") == b)) for a, t, b in picks])
     full = lists.select("session", "type", "pred").join(rules_eval.rename({"pred": "rule"}), on=["session", "type"], how="right")
     return row_hits(full.select("session", "type", pred=pl.concat_list(
         pl.col("pred").fill_null(pl.lit([], dtype=pl.List(pl.Int32))), "rule").list.unique(maintain_order=True).list.head(K)))
@@ -771,17 +771,17 @@ H |= {(v, sd): model_hits(v, sd) for v in ("V2", "V2.1") for sd in SEEDS[1:]}
 
 
 def as_row(name, r):
-    return {"modelo": name, **dict(zip(TYPES, map(float, r))), "nota": float(TYPE_W @ r)}
+    return {"model": name, **dict(zip(TYPES, map(float, r))), "total score": float(TYPE_W @ r)}
 
 
 res = pl.DataFrame([as_row(v, recalls(H[v, SEED])) for v in ["V1.1", *SETS]])
 display(res.with_columns(pl.col(pl.Float64).round(4)))
-if REAL_DATA:       # o V2 tem de repetir o notebook 04
-    ref = dict(zip(res["modelo"], res["nota"]))
+if REAL_DATA:       # V2 has to repeat notebook 04
+    ref = dict(zip(res["model"], res["total score"]))
     assert abs(ref["V1.1"] - REF_HALF["V1.1"]) < 5e-4 and abs(ref["V2"] - REF_HALF["V2"]) < 1e-3, (ref, REF_HALF)
 
 # %% [markdown]
-# ### 7.1 O ganho é real? Acaso das sessões e acaso do treino
+# ### 7.1 Is the gain real? Chance of sessions and chance of training
 
 # %%
 rng = np.random.default_rng(123)
@@ -797,48 +797,48 @@ with step("bootstrap"):
 gain_rows = []
 for v in names:
     d, b = recalls(H[v, SEED]) - recalls(H["V2", SEED]), np.array(boot[v])
-    for label, pt, smp in [("nota", TYPE_W @ d, b @ TYPE_W), *[(t, d[i], b[:, i]) for i, t in enumerate(TYPES)]]:
+    for label, pt, smp in [("total score", TYPE_W @ d, b @ TYPE_W), *[(t, d[i], b[:, i]) for i, t in enumerate(TYPES)]]:
         lo, hi = np.percentile(smp, [2.5, 97.5])
-        gain_rows.append({"modelo": v, "medida": label, "ganho": float(pt), "ic_2_5": float(lo), "ic_97_5": float(hi)})
+        gain_rows.append({"model": v, "measure": label, "gain": float(pt), "ci_2_5": float(lo), "ci_97_5": float(hi)})
 gains = pl.DataFrame(gain_rows)
 display(gains.with_columns(pl.col(pl.Float64).round(4)))
 
 seed_rows = []
 for sd in SEEDS:
     a, b = recalls(H["V2", sd]), recalls(H["V2.1", sd])
-    seed_rows.append({"semente": sd, "V2 nota": float(TYPE_W @ a), "V2.1 nota": float(TYPE_W @ b), "ganho nota": float(TYPE_W @ (b - a)),
-                      "ganho carts": float(b[1] - a[1]), "ganho orders": float(b[2] - a[2])})
+    seed_rows.append({"seed": sd, "V2 score": float(TYPE_W @ a), "V2.1 score": float(TYPE_W @ b), "score gain": float(TYPE_W @ (b - a)),
+                      "carts gain": float(b[1] - a[1]), "orders gain": float(b[2] - a[2])})
 seeds = pl.DataFrame(seed_rows)
 display(seeds.with_columns(pl.col(pl.Float64).round(4)))
-print(f"variação do V2 só por trocar a semente (máx − mín): {seeds['V2 nota'].max() - seeds['V2 nota'].min():.4f}")
+print(f"V2 variation from changing only the seed (max − min): {seeds['V2 score'].max() - seeds['V2 score'].min():.4f}")
 
-main = gains.filter((pl.col("modelo") == "V2.1") & (pl.col("medida") == "nota")).row(0, named=True)
-cond1 = main["ic_2_5"] > 0
-cond2 = bool((seeds["ganho carts"] > 0).all() and (seeds["ganho orders"] > 0).all())
-DECISION = "adotar a V2.1" if cond1 and cond2 else "manter o V2"
-print(f"V2.1 − V2: {main['ganho']:+.4f} (IC 95%: {main['ic_2_5']:+.4f} a {main['ic_97_5']:+.4f}) · IC acima de zero: {cond1} · "
-      f"carts e orders positivos nas 3 sementes: {cond2} → {DECISION}")
+main = gains.filter((pl.col("model") == "V2.1") & (pl.col("measure") == "total score")).row(0, named=True)
+cond1 = main["ci_2_5"] > 0
+cond2 = bool((seeds["carts gain"] > 0).all() and (seeds["orders gain"] > 0).all())
+DECISION = "adopt V2.1" if cond1 and cond2 else "keep V2"
+print(f"V2.1 − V2: {main['gain']:+.4f} (95% CI: {main['ci_2_5']:+.4f} to {main['ci_97_5']:+.4f}) · CI above zero: {cond1} · "
+      f"carts and orders positive in the 3 seeds: {cond2} → {DECISION}")
 
 # %%
 fig, ax = plt.subplots(figsize=(9, 2.8))
-g = gains.filter(pl.col("medida") == "nota")
+g = gains.filter(pl.col("measure") == "total score")
 for i, r in enumerate(g.iter_rows(named=True)):
-    ax.plot([r["ic_2_5"], r["ic_97_5"]], [i, i], color=COLORS["clicks"], lw=2)
-    ax.plot(r["ganho"], i, "o", ms=8, color=COLORS["clicks"], markeredgecolor="white")
-    ax.annotate(f"{r['ganho']:+.4f}".replace(".", ","), (r["ganho"], i), xytext=(0, 9), textcoords="offset points", ha="center", color=INK)
+    ax.plot([r["ci_2_5"], r["ci_97_5"]], [i, i], color=COLORS["clicks"], lw=2)
+    ax.plot(r["gain"], i, "o", ms=8, color=COLORS["clicks"], markeredgecolor="white")
+    ax.annotate(f"{r['gain']:+.4f}", (r["gain"], i), xytext=(0, 9), textcoords="offset points", ha="center", color=INK)
 ax.axvline(0, color=INK_2, lw=1)
-ax.set_yticks(range(g.height), ["A · conversão do item", "B · sessão × item", "V2.1 (A + B)"])
+ax.set_yticks(range(g.height), ["A · item conversion", "B · session × item", "V2.1 (A + B)"])
 ax.set_ylim(-0.5, g.height - 0.3)
 ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f"{x:+.4f}".replace(".", ",")))
 ax.grid(axis="y", visible=False)
-ax.set_title("Ganho na nota sobre o V2 (ponto e IC de 95%)")
+ax.set_title("Score gain over V2 (point and 95% CI)")
 plt.tight_layout()
 show("v21_01_ganhos")
 
 # %% [markdown]
-# ### 7.2 Onde o ganho aparece, por tipo e tamanho de sessão
+# ### 7.2 Where the gain shows up, by type and session length
 #
-# No notebook 04, os pontos fracos eram carts e orders em sessões com 16 ou mais eventos.
+# In notebook 04, the weak spots were carts and orders in sessions with 16 or more events.
 
 # %%
 vis_len = local_val.group_by("session").agg(n=pl.len())
@@ -851,16 +851,16 @@ for ti, t in enumerate(TYPES):
         m = (type_idx == ti) & (bucket == bi)
         if m.any():
             r = {v: float(H[v, SEED][m].sum() / denom[m].sum()) for v in ("V1.1", "V2", "V2.1")}
-            cut_rows.append({"tipo": t, "histórico visível": b, "linhas": int(m.sum()), **r, "ganho": r["V2.1"] - r["V2"]})
+            cut_rows.append({"type": t, "visible history": b, "rows": int(m.sum()), **r, "gain": r["V2.1"] - r["V2"]})
 cut = pl.DataFrame(cut_rows)
 display(cut.with_columns(pl.col(pl.Float64).round(4)))
 
 # %% [markdown]
-# ### 7.3 O que a V2.1 usa: fração do ganho por feature nova
+# ### 7.3 What V2.1 uses: share of the gain per new feature
 
 # %%
 IMPORTANCE = {t: dict(zip(FEATS_ALL, map(float, MODELS["V2.1", t, SEED].booster_.feature_importance("gain")))) for t in TYPES}
-imp = pl.DataFrame([{"feature": f, "grupo": "A" if f in FEATS_A else "B",
+imp = pl.DataFrame([{"feature": f, "group": "A" if f in FEATS_A else "B",
                      **{t: IMPORTANCE[t][f] / sum(IMPORTANCE[t].values()) for t in TYPES}} for f in FEATS_A + FEATS_B])
 display(imp.sort("orders", descending=True).with_columns(pl.col(pl.Float64).round(4)))
 
@@ -869,24 +869,24 @@ display(imp.sort("orders", descending=True).with_columns(pl.col(pl.Float64).roun
 
 # %%
 display(pl.DataFrame(STEP_LOG))
-print(f"Tempo total: {sum(x['segundos'] for x in STEP_LOG) / 60:,.1f} min · "
-      f"pico real de memória do processo: {max(x['pico_gb'] for x in STEP_LOG):,.1f} GB")
+print(f"Total time: {sum(x['seconds'] for x in STEP_LOG) / 60:,.1f} min · "
+      f"actual peak memory of the process: {max(x['peak_gb'] for x in STEP_LOG):,.1f} GB")
 RESULTS.update({
-    "versoes": {"python": platform.python_version(), "polars": pl.__version__, "lightgbm": lgb.__version__},
-    "params": {"M": M, "visit_gap": VISIT_GAP, "sementes": SEEDS, "lgb": LGB_PARAMS, "n_boot": N_BOOT, "A": FEATS_A, "B": FEATS_B},
-    "taxas_gerais": CV_PRIOR, "conversao_por_faixa": quint.to_dicts(), "por_visitas": by_visits.to_dicts(),
-    "resultados": res.to_dicts(), "ganhos_sobre_v2": gains.to_dicts(), "sementes": seeds.to_dicts(), "decisao": DECISION,
-    "por_tipo_e_tamanho": cut.to_dicts(), "treino": TRAIN_INFO, "importancia_v21": IMPORTANCE, "custo": STEP_LOG,
+    "versions": {"python": platform.python_version(), "polars": pl.__version__, "lightgbm": lgb.__version__},
+    "params": {"M": M, "visit_gap": VISIT_GAP, "seeds": SEEDS, "lgb": LGB_PARAMS, "n_boot": N_BOOT, "A": FEATS_A, "B": FEATS_B},
+    "overall_rates": CV_PRIOR, "conversion_by_band": quint.to_dicts(), "by_visits": by_visits.to_dicts(),
+    "results": res.to_dicts(), "gains_over_v2": gains.to_dicts(), "seeds": seeds.to_dicts(), "decision": DECISION,
+    "by_type_and_length": cut.to_dicts(), "training": TRAIN_INFO, "v21_importance": IMPORTANCE, "cost": STEP_LOG,
 })
 _ = (WORK_DIR / "results_v21.json").write_text(json.dumps(RESULTS, indent=2, ensure_ascii=False, default=str))
-ranked.filter((pl.col("modelo") == "V2.1") & (pl.col("semente") == SEED)).write_parquet(WORK_DIR / "listas_V21_avaliacao.parquet")
+ranked.filter((pl.col("model") == "V2.1") & (pl.col("seed") == SEED)).write_parquet(WORK_DIR / "lists_V21_evaluation.parquet")
 
 # %% [markdown]
-# ## 9. Limitações
+# ## 9. Limitations
 #
-# - A conversão vem só das semanas anteriores, mas as matrizes, as regras e a popularidade do V2 usam eventos visíveis da
-#   própria semana avaliada, como no protocolo da competição.
-# - Taxa de conversão diz o que *costuma* ser comprado depois de visto. Não diz que recomendar o item causa a compra.
-# - Sem busca de hiperparâmetros: `M = 20` e o corte de 30 min por visita são escolhas razoáveis, não ajustadas.
-# - A metade de avaliação já serviu para avaliar o V2. Com uma comparação principal definida antes, o risco de escolher por
-#   sorte é pequeno, mas cresce a cada experimento novo na mesma metade.
+# - Conversion comes only from earlier weeks, but the matrices, rules and popularity of V2 use visible events of the
+#   evaluated week itself, as in the competition protocol.
+# - Conversion rate says what *is usually* bought after being seen. It does not say that recommending the item causes the purchase.
+# - No hyperparameter search: `M = 20` and the 30-min cut per visit are reasonable choices, not tuned.
+# - The evaluation half had already served to evaluate V2. With one main comparison defined beforehand, the risk of choosing by
+#   luck is small, but grows with each new experiment on the same half.

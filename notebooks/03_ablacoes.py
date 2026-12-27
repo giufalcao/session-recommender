@@ -9,30 +9,30 @@
 # ---
 
 # %% [markdown]
-# # OTTO V1.1: ablações da co-visitação
+# # OTTO V1.1: co-visitation ablations
 #
-# **Série OTTO, notebook 3 de 5** · anterior: [02 · V1 co-visitação](02_covisitation.py) · próximo: [04 · V2 ranker](04_ranker.py)
+# **OTTO series, notebook 3 of 5** · previous: [02 · V1 co-visitation](02_covisitation.py) · next: [04 · V2 ranker](04_ranker.py)
 #
-# > **Versão corrigida (23/12/2026).** Nas versões anteriores, um bug no filtro das últimas 30 ações deixava fora das matrizes toda
-# > sessão com menos de 30 eventos. Tudo aqui foi recalculado.
+# > **Corrected version (2026-12-23).** In earlier versions, a bug in the last-30-actions filter left out of the matrices every
+# > session with fewer than 30 events. Everything here was recomputed.
 #
-# **Ponto de partida** ([notebook 02](02_covisitation.py)): três matrizes de
-# co-visitação + regras (V1), reconstruídas aqui como referência. O notebook de Chris Deotte relata CV 0,5647 com as mesmas
-# regras, e um modelo só de regras com 20 matrizes chega a LB 0,590. Este notebook testa, uma de cada vez, mudanças
-# baratas nessa direção.
+# **Starting point** ([notebook 02](02_covisitation.py)): three co-visitation
+# matrices + rules (V1), rebuilt here as the reference. Chris Deotte's notebook reports CV 0.5647 with the same
+# rules, and a rules-only model with 20 matrices reaches LB 0.590. This notebook tests, one at a time, cheap
+# changes in that direction.
 #
-# | Variante | O que muda em relação ao V1 | Hipótese |
+# | Variant | What changes from V1 | Hypothesis |
 # |---|---|---|
-# | **A1 · duplicata como na referência** | em `carts_orders`, o par que conta na sessão é o mais recente, não o de maior peso | o critério da referência pode render mais que o nosso |
-# | **A2 · top 40 vizinhos** | as três matrizes guardam 40 vizinhos em vez de 15/15/20 | mais vizinhos dão mais votos e mais candidatos para sessões curtas |
-# | **A3 · decaimento de 1 h em clicks** | peso do par = ½ elevado a (horas entre os eventos), em vez de peso linear no tempo | o próximo clique depende do que veio logo antes |
-# | **A4 · + matriz de compra para frente** | nova fonte de votos para carts/orders: pares só para frente no tempo, `aid_y` comprado, decaimento de 1 h | captura "vi X, depois comprei Y" sem misturar a ordem |
+# | **A1 · duplicates as in the reference** | in `carts_orders`, the pair that counts in the session is the most recent one, not the one with the largest weight | the reference criterion may yield more than ours |
+# | **A2 · top 40 neighbors** | the three matrices keep 40 neighbors instead of 15/15/20 | more neighbors give more votes and more candidates to short sessions |
+# | **A3 · 1 h decay on clicks** | pair weight = ½ to the power of (hours between the events), instead of a linear weight in time | the next click depends on what came right before |
+# | **A4 · + buy-forward matrix** | new source of votes for carts/orders: pairs forward in time only, `aid_y` bought, 1 h decay | captures "viewed X, then bought Y" without mixing up the order |
 #
-# **Regra de decisão, escrita antes dos resultados:** uma mudança é adotada se o intervalo de 95% do ganho sobre o V1
-# (bootstrap pareado por sessão) ficar todo acima de zero. As adotadas são combinadas numa variante final.
+# **Decision rule, written before the results:** a change is adopted if the 95% interval of its gain over V1
+# (paired bootstrap by session) lies entirely above zero. Adopted changes are combined into a final variant.
 #
-# **Escopo:** só validação local, sem submissão. As funções de dados, métrica, histórico e regras são cópias exatas das
-# do notebook 02.
+# **Scope:** local validation only, no submission. The data, metric, history and rule functions are exact copies of
+# those in notebook 02.
 
 # %% [markdown]
 # ## 1. Setup
@@ -72,10 +72,10 @@ TAIL = 30
 DAY = 24 * 3600
 HOUR = 3600
 TYPE_WEIGHT = {0: 1.0, 1: 6.0, 2: 3.0}
-TOPK_MAX = 40                     # tudo é calculado com 40 vizinhos; o V1 usa os primeiros 15/15/20
+TOPK_MAX = 40                     # everything is computed with 40 neighbors; V1 uses the first 15/15/20
 V1_TOPK = {"carts_orders": 15, "buy2buy": 15, "clicks": 20, "buy_forward": 20}
 MATRICES = {
-    #  nome                  janela  peso      só compras  aid_y comprado  só para frente  duplicata
+    #  name                  window  weight    buys only    aid_y bought    forward only    duplicates
     "carts_orders":        dict(window=DAY,      weight="type",  buys=False, y_buys=False, forward=False, dedup="max"),
     "buy2buy":             dict(window=14 * DAY, weight="one",   buys=True,  y_buys=False, forward=False, dedup="max"),
     "clicks":              dict(window=DAY,      weight="time",  buys=False, y_buys=False, forward=False, dedup="max"),
@@ -91,7 +91,7 @@ pl.Config.set_tbl_rows(20)
 pl.Config.set_thousands_separator(".")
 pl.Config.set_decimal_separator(",")
 print(f"Python {platform.python_version()} · polars {pl.__version__} · numpy {np.__version__}")
-print(f"CPUs: {os.cpu_count()} · RAM total: {psutil.virtual_memory().total / 1e9:.1f} GB")
+print(f"CPUs: {os.cpu_count()} · total RAM: {psutil.virtual_memory().total / 1e9:.1f} GB")
 
 # %%
 STEP_LOG: list[dict] = []
@@ -106,8 +106,8 @@ def step(name: str):
     dt = time.perf_counter() - t0
     rss = proc.memory_info().rss / 1e9
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1024 if platform.system() == "Linux" else 1) / 1e9
-    STEP_LOG.append({"etapa": name, "segundos": round(dt, 1), "rss_gb": round(rss, 2), "pico_gb": round(peak, 2)})
-    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · pico até aqui {peak:,.2f} GB")
+    STEP_LOG.append({"step": name, "seconds": round(dt, 1), "rss_gb": round(rss, 2), "peak_gb": round(peak, 2)})
+    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · peak so far {peak:,.2f} GB")
 
 
 COLORS = {"clicks": "#257de0", "carts": "#f47230", "orders": "#00b894"}
@@ -137,7 +137,7 @@ def br(x: float, n: int = 4, sinal: bool = False) -> str:
 
 
 # %% [markdown]
-# ## 2. Dados e validação (iguais aos do notebook 02)
+# ## 2. Data and validation (same as notebook 02)
 
 # %%
 JSON_SCHEMA = {
@@ -178,18 +178,18 @@ def jsonl_to_events(path: Path) -> pl.DataFrame:
 def load_events(name: str) -> pl.DataFrame:
     hits = sorted(INPUT_DIR.rglob(f"otto_{name}.parquet"))
     if hits:
-        print(f"{name}: Parquet do notebook 01 em {hits[0]}")
+        print(f"{name}: Parquet from notebook 01 at {hits[0]}")
         return pl.read_parquet(hits[0])
     src = sorted(INPUT_DIR.rglob(f"{name}.jsonl"))
-    assert src, f"nem otto_{name}.parquet nem {name}.jsonl encontrados em {INPUT_DIR}"
+    assert src, f"neither otto_{name}.parquet nor {name}.jsonl found in {INPUT_DIR}"
     print(f"{name}: convertendo {src[0]}")
     return jsonl_to_events(src[0])
 
 
-with step("carregar dados"):
+with step("load data"):
     train = load_events("train")
     test = load_events("test")
-print(f"train: {fmt_int(train.height)} eventos · test: {fmt_int(test.height)} eventos")
+print(f"train: {fmt_int(train.height)} events · test: {fmt_int(test.height)} events")
 
 
 # %%
@@ -240,37 +240,37 @@ def recall_at_k(preds: pl.DataFrame, labels: pl.DataFrame, k: int = K, truncate:
 
 
 
-with step("split temporal + rótulos"):
+with step("time split + labels"):
     local_train, local_val_full, split_ts = temporal_split(train, TEST_DAYS)
     local_val, local_labels, _ = truncate_and_label(local_val_full, SEED)
     del local_val_full, train, test
     gc.collect()
-print(f"treino local: {fmt_int(local_train['session'].n_unique())} sessões · "
-      f"validação: {fmt_int(local_val['session'].n_unique())} sessões")
+print(f"local training: {fmt_int(local_train['session'].n_unique())} sessions · "
+      f"validation: {fmt_int(local_val['session'].n_unique())} sessions")
 REAL_DATA = local_val["session"].n_unique() > 1_000_000
 
 # %% [markdown]
-# ## 3. Matrizes, agora parametrizadas
+# ## 3. Matrices, now parameterized
 #
-# A função é a do notebook 02 com quatro opções a mais, cada uma usada por uma variante:
+# The function is that of notebook 02 with four more options, each used by one variant:
 #
-# - `y_buys`: só pares cujo `aid_y` é cart ou order (A4);
-# - `forward`: só pares com `aid_y` depois de `aid_x` no tempo (A4);
-# - peso `decay`: ½ elevado a (horas entre os dois eventos) (A3, A4);
-# - `dedup="latest"`: na sessão, conta o par com `aid_x` mais recente e, depois, `aid_y` mais recente (A1). É o que o
-#   `drop_duplicates` da referência faz depois de ordenar a sessão do evento mais novo para o mais velho, em pandas.
+# - `y_buys`: only pairs whose `aid_y` is a cart or an order (A4);
+# - `forward`: only pairs with `aid_y` after `aid_x` in time (A4);
+# - `decay` weight: ½ to the power of (hours between the two events) (A3, A4);
+# - `dedup="latest"`: within the session, the pair with the most recent `aid_x`, then the most recent `aid_y`, counts (A1). It is what the
+#   reference's `drop_duplicates` does after sorting the session from the newest event to the oldest, in pandas.
 
 # %%
 def session_tail(events: pl.DataFrame, only_buys: bool = False) -> pl.DataFrame:
     ev = events.filter(pl.col("type") > 0) if only_buys else events
-    # len − posição, e não len − TAIL: pl.len() é UInt32 e, em sessões com menos de TAIL eventos, a subtração daria a volta
+    # len − position, not len − TAIL: pl.len() is UInt32 and, in sessions with fewer than TAIL events, the subtraction would wrap around
     return ev.filter((pl.len().over("session") - pl.int_range(pl.len()).over("session")) <= TAIL)
 
 
 _t = pl.DataFrame({"session": [1] * 3 + [2] * TAIL + [3] * (TAIL + 5)}).with_columns(
     pos=pl.int_range(pl.len()).over("session"), type=pl.lit(1))
 assert session_tail(_t).group_by("session").agg(n=pl.len(), ini=pl.col("pos").min()).sort("session").rows() == [
-    (1, 3, 0), (2, TAIL, 0), (3, TAIL, 5)], "a cauda tem de manter sessões curtas inteiras"
+    (1, 3, 0), (2, TAIL, 0), (3, TAIL, 5)], "the tail must keep short sessions whole"
 
 
 def pair_weight(kind: str, t0: int, t1: int) -> pl.Expr:
@@ -294,8 +294,8 @@ def covisitation(events: pl.DataFrame, name: str, topk: int = TOPK_MAX) -> pl.Da
     total_pairs = int(sizes.select(pl.col("len").cast(pl.Int64).pow(2).sum()).item())
     ev = ev.join(sizes.select("session", "chunk"), on="session")
     n_chunks = int(sizes["chunk"].max()) + 1
-    print(f"  {name}: {fmt_int(ev.height)} eventos na cauda · até {fmt_int(total_pairs)} pares brutos · "
-          f"{n_chunks} blocos × {AID_PARTS} partições")
+    print(f"  {name}: {fmt_int(ev.height)} events in the tail · up to {fmt_int(total_pairs)} raw pairs · "
+          f"{n_chunks} blocks × {AID_PARTS} partitions")
 
     w = pair_weight(cfg["weight"], t0, t1)
     cond = (pl.col("aid") != pl.col("aid_y")) & ((pl.col("ts") - pl.col("ts_y")).abs() < cfg["window"])
@@ -317,7 +317,7 @@ def covisitation(events: pl.DataFrame, name: str, topk: int = TOPK_MAX) -> pl.Da
                 left.join(right, on="session", suffix="_y")
                 .filter(cond)
                 .with_columns(w=w)
-                .group_by("session", "aid", "aid_y").agg(vote)                 # um voto por sessão
+                .group_by("session", "aid", "aid_y").agg(vote)                 # one vote per session
                 .group_by("aid", "aid_y").agg(pl.col("w").sum())
             )
             acc.append(pairs)
@@ -340,7 +340,7 @@ def covisitation_bruteforce(events: pl.DataFrame, name: str, topk: int = TOPK_MA
     total: dict[tuple[int, int], float] = {}
     for (_,), g in events.group_by("session", maintain_order=True):
         rows = list(zip(g["aid"].to_list(), g["ts"].to_list(), g["type"].to_list()))
-        rows = [r for r in rows if r[2] > 0 or not cfg["buys"]][-TAIL:]      # cauda refeita aqui, sem usar session_tail
+        rows = [r for r in rows if r[2] > 0 or not cfg["buys"]][-TAIL:]      # tail rebuilt here, without using session_tail
         best: dict[tuple[int, int], tuple] = {}
         for ax, tx, _ in rows:
             for ay, ty, kind_y in rows:
@@ -364,10 +364,10 @@ def covisitation_bruteforce(events: pl.DataFrame, name: str, topk: int = TOPK_MA
 
 
 # %% [markdown]
-# ### 3.1 Cada configuração nova bate com a força bruta?
+# ### 3.1 Does each new configuration match brute force?
 #
-# Mesmo teste do notebook 02, agora para as seis configurações: 2.000 sessões sorteadas, blocos minúsculos.
-# Pesos inteiros exigem a mesma ordem; pesos contínuos (tempo, decaimento) exigem os mesmos pesos, com tolerância.
+# Same test as notebook 02, now for the six configurations: 2,000 random sessions, tiny blocks.
+# Integer weights require the same order; continuous weights (time, decay) require the same weights, with tolerance.
 
 # %%
 rng = np.random.default_rng(7)
@@ -386,18 +386,18 @@ for name in MATRICES:
         assert np.allclose(g_w, r_w, rtol=1e-4, atol=1e-6), (name, ax)
         if MATRICES[name]["weight"] in ("type", "one"):
             assert g_aids == r_aids, (name, ax)
-    print(f"OK: {name} igual à força bruta ({fmt_int(len(ref))} itens)")
+    print(f"OK: {name} equal to brute force ({fmt_int(len(ref))} items)")
 AID_PARTS, PAIRS_PER_CHUNK = saved
 del sample, ours, ref, got
 
 # %%
 MAT_COST = {}
-with step("matrizes (validação)"):
+with step("matrices (validation)"):
     val_events = pl.concat([local_train, local_val])
     del local_train
     for name in MATRICES:
         t = time.perf_counter()
-        with step(f"matriz {name}"):
+        with step(f"matrix {name}"):
             covisitation(val_events, name).write_parquet(WORK_DIR / f"covisit_{name}.parquet")
         MAT_COST[name] = round(time.perf_counter() - t, 1)
         gc.collect()
@@ -410,22 +410,22 @@ def load_matrix(name: str, topk: int) -> pl.DataFrame:
 
 
 # %% [markdown]
-# ## 4. Candidatos e regras (iguais ao notebook 02, com uma fonte opcional)
+# ## 4. Candidates and rules (same as notebook 02, with an optional source)
 #
-# A única mudança: se houver a matriz `buy_forward` (A4), os vizinhos dela entram como votos a mais na lista de
-# compra, somados aos de `carts_orders` e `buy2buy`.
+# The only change: if there is a `buy_forward` matrix (A4), its neighbors enter as extra votes in the buy
+# list, added to those of `carts_orders` and `buy2buy`.
 
 # %%
 def history_frames(visible: pl.DataFrame) -> pl.DataFrame:
-    """Por sessão: lista por recência, número de itens únicos e scores ponderados (cauda longa)."""
+    """Per session: list by recency, number of unique items and weighted scores (long tail)."""
     n = pl.len().over("session")
     pos = pl.int_range(pl.len()).over("session")
     frac = pos / (n - 1).clip(lower_bound=1)
     tw = pl.col("type").replace_strict(TYPE_WEIGHT, return_dtype=pl.Float64)
     ev = visible.with_columns(
         pos=pos,
-        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) da referência
-        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) da referência
+        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) from the reference
+        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) from the reference
     )
     per_aid = ev.group_by("session", "aid").agg(
         last=pl.col("pos").max(), w_click=pl.col("w_click").sum(), w_buy=pl.col("w_buy").sum(),
@@ -533,12 +533,12 @@ def ceiling_at(pools: pl.DataFrame, labels: pl.DataFrame, k: int) -> float:
 
 
 # %% [markdown]
-# ## 5. Avaliação pareada
+# ## 5. Paired evaluation
 #
-# Todas as variantes são avaliadas nas **mesmas** sessões e rótulos. Para cada uma guardo os acertos por linha de
-# rótulo, o que permite um bootstrap **pareado**: sorteio sessões com reposição (pesos de Poisson), recalculo a nota
-# do V1 e da variante na mesma amostra e tiro o intervalo de 95% da diferença. Assim, o ruído da amostra de validação,
-# comum às duas variantes, não entra no intervalo.
+# All variants are evaluated on the **same** sessions and labels. For each one I keep the hits per label
+# row, which allows a **paired** bootstrap: I resample sessions with replacement (Poisson weights), recompute the score
+# of V1 and of the variant on the same sample and take the 95% interval of the difference. That way the noise of the
+# validation sample, common to both variants, does not enter the interval.
 
 # %%
 base = (
@@ -584,17 +584,17 @@ ROWS: list[dict] = []
 
 
 def evaluate(label: str, mats: dict, note: str):
-    with step(f"avaliar {label}"):
+    with step(f"evaluate {label}"):
         pools = candidate_pools_chunked(local_val, mats)
         preds = apply_rules(pools, pop_clicks_val, pop_orders_val)
         rec = recall_at_k(preds, local_labels)
         HITS[label] = row_hits(preds)
-        ceil = {f"teto K={k}": ceiling_at(pools, local_labels, k) for k in (20, 100)}
+        ceil = {f"ceiling K={k}": ceiling_at(pools, local_labels, k) for k in (20, 100)}
         del pools, preds
         gc.collect()
-    ROWS.append({"variante": label, "mudança": note, **rec, **ceil})
-    print(f"  {label}: nota {rec['score']:.4f} · clicks {rec['clicks']:.4f} · carts {rec['carts']:.4f} · "
-          f"orders {rec['orders']:.4f} · teto K=100 {ceil['teto K=100']:.4f}")
+    ROWS.append({"variant": label, "change": note, **rec, **ceil})
+    print(f"  {label}: score {rec['score']:.4f} · clicks {rec['clicks']:.4f} · carts {rec['carts']:.4f} · "
+          f"orders {rec['orders']:.4f} · ceiling K=100 {ceil['ceiling K=100']:.4f}")
 
 
 def mats_for(dedup_latest=False, top40=False, decay=False, forward=False) -> dict:
@@ -609,11 +609,11 @@ def mats_for(dedup_latest=False, top40=False, decay=False, forward=False) -> dic
 
 
 VARIANTS = {
-    "V1": ({}, "nenhuma (referência deste notebook)"),
-    "A1": ({"dedup_latest": True}, "duplicata como na referência"),
-    "A2": ({"top40": True}, "top 40 vizinhos"),
-    "A3": ({"decay": True}, "decaimento de 1 h em clicks"),
-    "A4": ({"forward": True}, "+ matriz de compra para frente"),
+    "V1": ({}, "none (reference of this notebook)"),
+    "A1": ({"dedup_latest": True}, "duplicates as in the reference"),
+    "A2": ({"top40": True}, "top 40 neighbors"),
+    "A3": ({"decay": True}, "1 h decay on clicks"),
+    "A4": ({"forward": True}, "+ buy-forward matrix"),
 }
 for label, (flags, note) in VARIANTS.items():
     evaluate(label, mats_for(**flags), note)
@@ -634,12 +634,12 @@ def paired_bootstrap(a: str, b: str, n_boot: int = N_BOOT, mask: np.ndarray | No
 with step("bootstrap"):
     deltas = {lab: paired_bootstrap(lab, "V1") for lab in VARIANTS if lab != "V1"}
 adopted = [lab for lab, (_, lo, _) in deltas.items() if lo > 0]
-print("adotadas:", adopted or "nenhuma")
+print("adopted:", adopted or "none")
 
 # %% [markdown]
-# ### 5.1 Variante final: as mudanças adotadas, juntas
+# ### 5.1 Final variant: the adopted changes, together
 #
-# Combino só o que passou na regra de decisão. Se nada passou, ou só uma passou, não há o que combinar.
+# I combine only what passed the decision rule. If nothing passed, or only one did, there is nothing to combine.
 
 # %%
 if len(adopted) >= 2:
@@ -648,11 +648,11 @@ if len(adopted) >= 2:
     with step("bootstrap V1.1"):
         deltas["V1.1"] = paired_bootstrap("V1.1", "V1")
 
-res = pl.DataFrame(ROWS).rename({"score": "nota"})
+res = pl.DataFrame(ROWS).rename({"score": "total score"})
 delta_df = pl.DataFrame(
-    [{"variante": k, "ganho": v[0], "IC 2,5%": v[1], "IC 97,5%": v[2]} for k, v in deltas.items()]
+    [{"variant": k, "gain": v[0], "CI 2.5%": v[1], "CI 97.5%": v[2]} for k, v in deltas.items()]
 )
-table = res.join(delta_df, on="variante", how="left")
+table = res.join(delta_df, on="variant", how="left")
 display(table.with_columns(pl.col(pl.Float64).round(4)))
 
 # %%
@@ -664,71 +664,71 @@ for y, lab in enumerate(order):
     ax.plot(p, y, "o", ms=8, color=INK)
     ax.text(hi, y + 0.28, f"{p:+.4f}".replace(".", ","), ha="right", va="bottom", color=INK, fontsize=9)
 ax.axvline(0, color=INK_2, lw=1)
-ax.set_yticks(range(len(order)), [f"{lab} · {dict(VARIANTS).get(lab, (None, 'combinação'))[1]}" for lab in order])
+ax.set_yticks(range(len(order)), [f"{lab} · {dict(VARIANTS).get(lab, (None, 'combination'))[1]}" for lab in order])
 ax.set_ylim(-0.6, len(order) - 0.2)
-ax.set_xlabel("ganho na nota sobre o V1 (ponto e intervalo de 95%, bootstrap pareado)")
-ax.set_title("Ablações: o que cada mudança acrescenta ao V1")
+ax.set_xlabel("score gain over V1 (point and 95% interval, paired bootstrap)")
+ax.set_title("Ablations: what each change adds to V1")
 ax.grid(axis="y", visible=False)
 show("v11_01_ablacoes")
 
 # %%
-R = {r["variante"]: r for r in ROWS}
+R = {r["variant"]: r for r in ROWS}
 lines = []
 for lab in VARIANTS:
     if lab == "V1":
         continue
     p, lo, hi = deltas[lab]
-    lines.append(f"- **{lab}, {VARIANTS[lab][1].lstrip('+ ')}: {br(p, 4, True)}** (IC {br(lo, 4, True)} a {br(hi, 4, True)}), "
-                 f"{'adotada' if lab in adopted else 'não passou'}. Teto com 100 candidatos: {br(R['V1']['teto K=100'], 3)} → {br(R[lab]['teto K=100'], 3)}.")
+    lines.append(f"- **{lab}, {VARIANTS[lab][1].lstrip('+ ')}: {br(p, 4, True)}** (CI {br(lo, 4, True)} to {br(hi, 4, True)}), "
+                 f"{'adopted' if lab in adopted else 'rejected'}. Ceiling with 100 candidates: {br(R['V1']['ceiling K=100'], 3)} → {br(R[lab]['ceiling K=100'], 3)}.")
 final = "V1.1" if "V1.1" in R else (adopted[0] if adopted else "V1")
-display(Markdown(f"**Leitura.** V1 = {br(R['V1']['score'])}. Pela regra escrita antes:\n\n" + "\n".join(lines)
-                 + f"\n\n**Variante final ({' + '.join(adopted) or 'nenhuma mudança'}): {br(R[final]['score'])}**"
-                 + (f", {br(deltas[final][0], 4, True)} sobre o V1 (IC {br(deltas[final][1], 4, True)} a {br(deltas[final][2], 4, True)})." if final in deltas else ".")))
+display(Markdown(f"**Reading.** V1 = {br(R['V1']['score'])}. By the rule written before:\n\n" + "\n".join(lines)
+                 + f"\n\n**Final variant ({' + '.join(adopted) or 'no change'}): {br(R[final]['score'])}**"
+                 + (f", {br(deltas[final][0], 4, True)} over V1 (CI {br(deltas[final][1], 4, True)} to {br(deltas[final][2], 4, True)})." if final in deltas else ".")))
 
 # %% [markdown]
-# ### 5.2 Onde cada mudança ganha: por tamanho do histórico visível
+# ### 5.2 Where each change gains: by length of visible history
 
 # %%
 by_bucket = []
 for lab in deltas:
     for bi, (bname, _, _) in enumerate(buckets):
         mask = (bucket_of == bi).astype(np.float64)
-        by_bucket.append({"variante": lab, "histórico visível": bname,
-                          "ganho": score_from(HITS[lab], mask=mask) - score_from(HITS["V1"], mask=mask)})
+        by_bucket.append({"variant": lab, "visible history": bname,
+                          "gain": score_from(HITS[lab], mask=mask) - score_from(HITS["V1"], mask=mask)})
 by_bucket = pl.DataFrame(by_bucket)
-display(by_bucket.pivot(on="histórico visível", index="variante", values="ganho").with_columns(pl.col(pl.Float64).round(4)))
+display(by_bucket.pivot(on="visible history", index="variant", values="gain").with_columns(pl.col(pl.Float64).round(4)))
 
 # %% [markdown]
 # ## 6. Custo e resultados salvos
 
 # %%
 display(pl.DataFrame(STEP_LOG))
-print(f"Tempo total: {sum(s['segundos'] for s in STEP_LOG if not s['etapa'].startswith('matriz ')) / 60:,.1f} min · "
-      f"pico real de memória do processo: {max(s['pico_gb'] for s in STEP_LOG):,.1f} GB")
+print(f"Total time: {sum(s['seconds'] for s in STEP_LOG if not s['step'].startswith('matrix ')) / 60:,.1f} min · "
+      f"actual peak memory of the process: {max(s['peak_gb'] for s in STEP_LOG):,.1f} GB")
 RESULTS.update({
-    "versoes": {"python": platform.python_version(), "polars": pl.__version__},
+    "versions": {"python": platform.python_version(), "polars": pl.__version__},
     "params": {"tail": TAIL, "topk_max": TOPK_MAX, "v1_topk": V1_TOPK, "matrices": MATRICES, "n_boot": N_BOOT},
-    "resultados": table.to_dicts(),
-    "adotadas": adopted,
-    "por_tamanho": by_bucket.to_dicts(),
-    "custo_matrizes_s": MAT_COST,
-    "custo": STEP_LOG,
+    "results": table.to_dicts(),
+    "adopted": adopted,
+    "by_length": by_bucket.to_dicts(),
+    "matrix_cost_s": MAT_COST,
+    "cost": STEP_LOG,
 })
 _ = (WORK_DIR / "results_v11.json").write_text(json.dumps(RESULTS, indent=2, ensure_ascii=False, default=str))
 
 # %% [markdown]
-# ## 7. Conclusões
+# ## 7. Conclusions
 
 # %%
 display(Markdown(f"""
 | | |
 |---|---|
-| Nota local | **{final} = {br(R[final]['score'])}** contra V1 = {br(R['V1']['score'])} |
-| Adotadas | {', '.join(f"{a} ({br(deltas[a][0], 4, True)})" for a in adopted) or 'nenhuma'} |
-| Não passaram | {', '.join(f"{a} ({br(deltas[a][0], 4, True)})" for a in VARIANTS if a != 'V1' and a not in adopted) or 'nenhuma'} |
-| Para o ranker | 40 vizinhos: teto com 100 candidatos de {br(R['V1']['teto K=100'], 3)} para {br(R['A2']['teto K=100'], 3)} |
-| Custo (4 CPUs) | 6 matrizes em {sum(MAT_COST.values()) / 60:.0f} min; pico de memória de {max(s['pico_gb'] for s in STEP_LOG):.0f} GB |
+| Local score | **{final} = {br(R[final]['score'])}** against V1 = {br(R['V1']['score'])} |
+| Adotadas | {', '.join(f"{a} ({br(deltas[a][0], 4, True)})" for a in adopted) or 'none'} |
+| Rejected | {', '.join(f"{a} ({br(deltas[a][0], 4, True)})" for a in VARIANTS if a != 'V1' and a not in adopted) or 'none'} |
+| For the ranker | 40 neighbors: ceiling with 100 candidates from {br(R['V1']['ceiling K=100'], 3)} to {br(R['A2']['ceiling K=100'], 3)} |
+| Cost (4 CPUs) | 6 matrices in {sum(MAT_COST.values()) / 60:.0f} min; peak memory of {max(s['peak_gb'] for s in STEP_LOG):.0f} GB |
 """))
 
 # %% [markdown]
-# **Próximo passo:** [notebook 04](04_ranker.py), um ranker sobre os candidatos das matrizes de 40 vizinhos.
+# **Next step:** [notebook 04](04_ranker.py), a ranker over the candidates of the 40-neighbor matrices.

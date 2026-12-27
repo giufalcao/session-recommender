@@ -9,31 +9,31 @@
 # ---
 
 # %% [markdown]
-# # OTTO V1: matrizes de co-visitação como gerador de candidatos
+# # OTTO V1: co-visitation matrices as candidate generator
 #
-# **Série OTTO, notebook 2 de 5** · anterior: [01 · EDA e baseline](01_eda_baseline.py) · próximo: [03 · V1.1 ablações](03_ablacoes.py)
+# **OTTO series, notebook 2 of 5** · previous: [01 · EDA and baseline](01_eda_baseline.py) · next: [03 · V1.1 ablations](03_ablacoes.py)
 #
-# > **Versão corrigida (23/12/2026).** Nas versões anteriores, um bug no filtro das últimas 30 ações deixava fora das matrizes toda
-# > sessão com menos de 30 eventos. Tudo aqui foi recalculado.
+# > **Corrected version (2026-12-23).** In earlier versions, a bug in the last-30-actions filter left out of the matrices every
+# > session with fewer than 30 events. Everything here was recomputed.
 #
-# **Ponto de partida** ([notebook 01](01_eda_baseline.py)):
-# o baseline B2, só com o histórico da sessão, marca **0,4829** na validação local e fica a 0,13 ponto do teto do histórico.
-# Reordenar o histórico não rende mais. O que falta são itens **fora** da sessão, sobretudo para:
+# **Starting point** ([notebook 01](01_eda_baseline.py)):
+# the B2 baseline, using only session history, scores **0.4829** on local validation and is 0.13 points from the history ceiling.
+# Reordering history yields nothing more. What is missing are items **outside** the session, especially for:
 #
-# - sessões com 1 evento visível (45% da validação, nota 0,35);
-# - carts de sessões longas (recall cai de 36% para 25%).
+# - sessions with 1 visible event (45% of validation, score 0.35);
+# - carts of long sessions (recall drops from 36% to 25%).
 #
-# **Hipótese:** itens que aparecem juntos nas mesmas sessões (co-visitação) são bons candidatos para quem viu um deles.
+# **Hypothesis:** items that appear together in the same sessions (co-visitation) are good candidates for someone who saw one of them.
 #
-# **O que este notebook faz:**
+# **What this notebook does:**
 #
-# 1. Calcula três matrizes de co-visitação em **polars na CPU**, em partes, medindo tempo e memória.
-# 2. Mede o **recall dos candidatos**, separado da nota: quanto uma ordenação perfeita atingiria com K candidatos.
-# 3. Aplica regras de ranqueamento (histórico + vizinhos + populares) e compara com o B2, por tipo e por tamanho de sessão.
+# 1. Computes three co-visitation matrices in **polars on CPU**, in parts, measuring time and memory.
+# 2. Measures **candidate recall**, separately from the score: how much a perfect ordering would reach with K candidates.
+# 3. Applies ranking rules (history + neighbors + popular) and compares with B2, by type and by session length.
 #
-# **Referência:** a estrutura das matrizes segue o notebook público de Chris Deotte
-# ([Candidate ReRank Model, LB 0,575](https://www.kaggle.com/code/cdeotte/candidate-rerank-model-lb-0-575)),
-# reimplementada em polars na CPU. As diferenças estão anotadas onde aparecem.
+# **Reference:** the structure of the matrices follows Chris Deotte's public notebook
+# ([Candidate ReRank Model, LB 0.575](https://www.kaggle.com/code/cdeotte/candidate-rerank-model-lb-0-575)),
+# reimplemented in polars on CPU. Differences are noted where they appear.
 
 # %% [markdown]
 # ## 1. Setup
@@ -70,24 +70,24 @@ TYPES = ["clicks", "carts", "orders"]
 TYPE2ID = {t: i for i, t in enumerate(TYPES)}
 MAKE_SUBMISSION = os.environ.get("OTTO_SUBMISSION", "0") == "1"
 
-# parâmetros das matrizes (valores do notebook de referência, versão 4)
-TAIL = 30                         # últimas ações de cada sessão que entram nos pares
+# matrix parameters (values from the reference notebook, version 4)
+TAIL = 30                         # last actions of each session that enter the pairs
 DAY = 24 * 3600
 TYPE_WEIGHT = {0: 1.0, 1: 6.0, 2: 3.0}
 MATRICES = {
-    #  nome            janela      top-k   peso
+    #  name            window      top-k   weight
     "carts_orders": {"window": DAY,      "topk": 15, "weight": "type"},
     "buy2buy":      {"window": 14 * DAY, "topk": 15, "weight": "one"},
     "clicks":       {"window": DAY,      "topk": 20, "weight": "time"},
 }
-AID_PARTS = int(os.environ.get("OTTO_AID_PARTS", 12))                    # partições de aid_x (memória)
-PAIRS_PER_CHUNK = int(os.environ.get("OTTO_PAIRS_PER_CHUNK", 300_000_000))  # orçamento de pares por bloco de sessões
+AID_PARTS = int(os.environ.get("OTTO_AID_PARTS", 12))                    # partitions of aid_x (memory)
+PAIRS_PER_CHUNK = int(os.environ.get("OTTO_PAIRS_PER_CHUNK", 300_000_000))  # pair budget per block of sessions
 
 pl.Config.set_tbl_rows(20)
 pl.Config.set_thousands_separator(".")
 pl.Config.set_decimal_separator(",")
 print(f"Python {platform.python_version()} · polars {pl.__version__} · numpy {np.__version__}")
-print(f"CPUs: {os.cpu_count()} · RAM total: {psutil.virtual_memory().total / 1e9:.1f} GB · submissão: {MAKE_SUBMISSION}")
+print(f"CPUs: {os.cpu_count()} · total RAM: {psutil.virtual_memory().total / 1e9:.1f} GB · submission: {MAKE_SUBMISSION}")
 
 # %%
 STEP_LOG: list[dict] = []
@@ -102,8 +102,8 @@ def step(name: str):
     dt = time.perf_counter() - t0
     rss = proc.memory_info().rss / 1e9
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1024 if platform.system() == "Linux" else 1) / 1e9
-    STEP_LOG.append({"etapa": name, "segundos": round(dt, 1), "rss_gb": round(rss, 2), "pico_gb": round(peak, 2)})
-    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · pico até aqui {peak:,.2f} GB")
+    STEP_LOG.append({"step": name, "seconds": round(dt, 1), "rss_gb": round(rss, 2), "peak_gb": round(peak, 2)})
+    print(f"[{name}] {dt:,.1f} s · RSS {rss:,.2f} GB · peak so far {peak:,.2f} GB")
 
 
 COLORS = {"clicks": "#257de0", "carts": "#f47230", "orders": "#00b894"}
@@ -135,9 +135,9 @@ def br(x: float, n: int = 4, sinal: bool = False) -> str:
 # %% [markdown]
 # ## 2. Dados
 #
-# Reaproveito o Parquet gerado pelo notebook 01, anexado como fonte deste notebook. Se ele não estiver anexado,
-# converto o JSON de novo com o mesmo código (~5 min). As funções de split e de métrica abaixo são **cópias exatas**
-# das do notebook 01, onde foram verificadas contra as implementações de referência dos organizadores.
+# I reuse the Parquet produced by notebook 01, attached as a source of this notebook. If it is not attached,
+# I convert the JSON again with the same code (~5 min). The split and metric functions below are **exact copies**
+# of those in notebook 01, where they were checked against the organizers' reference implementations.
 
 # %%
 JSON_SCHEMA = {
@@ -178,18 +178,18 @@ def jsonl_to_events(path: Path) -> pl.DataFrame:
 def load_events(name: str) -> pl.DataFrame:
     hits = sorted(INPUT_DIR.rglob(f"otto_{name}.parquet"))
     if hits:
-        print(f"{name}: Parquet do notebook 01 em {hits[0]}")
+        print(f"{name}: Parquet from notebook 01 at {hits[0]}")
         return pl.read_parquet(hits[0])
     src = sorted(INPUT_DIR.rglob(f"{name}.jsonl"))
-    assert src, f"nem otto_{name}.parquet nem {name}.jsonl encontrados em {INPUT_DIR}"
+    assert src, f"neither otto_{name}.parquet nor {name}.jsonl found in {INPUT_DIR}"
     print(f"{name}: convertendo {src[0]}")
     return jsonl_to_events(src[0])
 
 
-with step("carregar dados"):
+with step("load data"):
     train = load_events("train")
     test = load_events("test")
-print(f"train: {fmt_int(train.height)} eventos · test: {fmt_int(test.height)} eventos")
+print(f"train: {fmt_int(train.height)} events · test: {fmt_int(test.height)} events")
 
 
 # %%
@@ -239,50 +239,50 @@ def recall_at_k(preds: pl.DataFrame, labels: pl.DataFrame, k: int = K, truncate:
     return rec
 
 
-with step("split temporal + rótulos"):
+with step("time split + labels"):
     local_train, local_val_full, split_ts = temporal_split(train, TEST_DAYS)
     local_val, local_labels, _ = truncate_and_label(local_val_full, SEED)
     del local_val_full
     if not MAKE_SUBMISSION:
-        del train, test                       # só a submissão usa os dados completos
+        del train, test                       # only the submission uses the full data
     gc.collect()
-print(f"treino local: {fmt_int(local_train['session'].n_unique())} sessões · "
-      f"validação: {fmt_int(local_val['session'].n_unique())} sessões")
+print(f"local training: {fmt_int(local_train['session'].n_unique())} sessions · "
+      f"validation: {fmt_int(local_val['session'].n_unique())} sessions")
 
 # %% [markdown]
-# ## 3. Matrizes de co-visitação
+# ## 3. Co-visitation matrices
 #
-# Para cada sessão, pego as **últimas 30 ações** e formo todos os pares `(aid_x, aid_y)` com `aid_x ≠ aid_y`
-# e distância no tempo menor que a janela. Cada par conta **uma vez por sessão**, e o peso depende da matriz:
+# For each session I take the **last 30 actions** and form every pair `(aid_x, aid_y)` with `aid_x ≠ aid_y`
+# and time distance smaller than the window. Each pair counts **once per session**, and the weight depends on the matrix:
 #
-# | Matriz | Eventos | Janela | Peso do par | Top-k guardado | Uso |
+# | Matrix | Events | Window | Pair weight | Top-k kept | Use |
 # |---|---|---|---|---|---|
-# | `carts_orders` | todos | 24 h | tipo de `aid_y`: click 1, cart 6, order 3 | 15 | candidatos de carts/orders |
-# | `buy2buy` | só carts e orders | 14 dias | 1 | 15 | candidatos de carts/orders a partir do que já foi comprado |
-# | `clicks` | todos | 24 h | tempo de `aid_x`, de 1 (início) a 4 (fim do período) | 20 | candidatos de clicks |
+# | `carts_orders` | all | 24 h | type of `aid_y`: click 1, cart 6, order 3 | 15 | carts/orders candidates |
+# | `buy2buy` | carts and orders only | 14 days | 1 | 15 | carts/orders candidates from what was already bought |
+# | `clicks` | all | 24 h | time of `aid_x`, from 1 (start) to 4 (end of period) | 20 | clicks candidates |
 #
-# **Diferença deliberada em relação à referência:** lá, a duplicata `(sessão, aid_x, aid_y)` mantida é a primeira
-# depois de uma ordenação, o que deixa o resultado dependente da ordem das linhas. Aqui fico com o **maior peso**
-# do par na sessão (o cart vence o click; o par mais recente vence o antigo). É determinístico e tem a mesma intenção.
+# **Deliberate difference from the reference:** there, the `(session, aid_x, aid_y)` duplicate that is kept is the first
+# after a sort, which makes the result depend on row order. Here I keep the **largest weight**
+# of the pair in the session (a cart beats a click; the more recent pair beats the older one). It is deterministic and has the same intent.
 #
-# **Sem vazamento:** na validação, as matrizes usam o treino local mais a parte **visível** das sessões de validação,
-# assim como, no Kaggle, usam o `train` mais o `test.jsonl`. Os rótulos nunca entram.
+# **No leakage:** in validation, the matrices use local training plus the **visible** part of validation sessions,
+# just as, on Kaggle, they use `train` plus `test.jsonl`. Labels never enter.
 #
-# **Memória:** o número de pares cresce com o quadrado do tamanho da sessão. Calculo o total de pares antes,
-# divido as sessões em blocos com um orçamento fixo de pares e divido `aid_x` em partições (resto da divisão),
-# acumulando somas parciais. O pico de memória fica limitado pelo orçamento, não pelo tamanho dos dados.
+# **Memory:** the number of pairs grows with the square of session length. I compute the total number of pairs first,
+# split sessions into blocks with a fixed pair budget and split `aid_x` into partitions (remainder of the division),
+# accumulating partial sums. Peak memory is bounded by the budget, not by the data size.
 
 # %%
 def session_tail(events: pl.DataFrame, only_buys: bool = False) -> pl.DataFrame:
     ev = events.filter(pl.col("type") > 0) if only_buys else events
-    # len − posição, e não len − TAIL: pl.len() é UInt32 e, em sessões com menos de TAIL eventos, a subtração daria a volta
+    # len − position, not len − TAIL: pl.len() is UInt32 and, in sessions with fewer than TAIL events, the subtraction would wrap around
     return ev.filter((pl.len().over("session") - pl.int_range(pl.len()).over("session")) <= TAIL)
 
 
 _t = pl.DataFrame({"session": [1] * 3 + [2] * TAIL + [3] * (TAIL + 5)}).with_columns(
     pos=pl.int_range(pl.len()).over("session"), type=pl.lit(1))
 assert session_tail(_t).group_by("session").agg(n=pl.len(), ini=pl.col("pos").min()).sort("session").rows() == [
-    (1, 3, 0), (2, TAIL, 0), (3, TAIL, 5)], "a cauda tem de manter sessões curtas inteiras"
+    (1, 3, 0), (2, TAIL, 0), (3, TAIL, 5)], "the tail must keep short sessions whole"
 
 
 def pair_weight(kind: str, t0: int, t1: int) -> pl.Expr:
@@ -304,8 +304,8 @@ def covisitation(events: pl.DataFrame, name: str) -> pl.DataFrame:
     total_pairs = int(sizes.select(pl.col("len").cast(pl.Int64).pow(2).sum()).item())
     ev = ev.join(sizes.select("session", "chunk"), on="session")
     n_chunks = int(sizes["chunk"].max()) + 1
-    print(f"  {name}: {fmt_int(ev.height)} eventos na cauda · até {fmt_int(total_pairs)} pares brutos · "
-          f"{n_chunks} blocos × {AID_PARTS} partições")
+    print(f"  {name}: {fmt_int(ev.height)} events in the tail · up to {fmt_int(total_pairs)} raw pairs · "
+          f"{n_chunks} blocks × {AID_PARTS} partitions")
 
     w = pair_weight(cfg["weight"], t0, t1)
     tops = []
@@ -318,11 +318,11 @@ def covisitation(events: pl.DataFrame, name: str) -> pl.DataFrame:
                 left.join(block, on="session", suffix="_y")
                 .filter((pl.col("aid") != pl.col("aid_y")) & ((pl.col("ts") - pl.col("ts_y")).abs() < cfg["window"]))
                 .with_columns(w=w)
-                .group_by("session", "aid", "aid_y").agg(pl.col("w").max())     # um voto por sessão
+                .group_by("session", "aid", "aid_y").agg(pl.col("w").max())     # one vote per session
                 .group_by("aid", "aid_y").agg(pl.col("w").sum())
             )
             acc.append(pairs)
-            if len(acc) >= 8:                                                   # compacta as somas parciais
+            if len(acc) >= 8:                                                   # compact the partial sums
                 acc = [pl.concat(acc).group_by("aid", "aid_y").agg(pl.col("w").sum())]
         part_df = pl.concat(acc).group_by("aid", "aid_y").agg(pl.col("w").sum())
         tops.append(
@@ -338,19 +338,19 @@ def covisitation(events: pl.DataFrame, name: str) -> pl.DataFrame:
 def build_matrices(events: pl.DataFrame, tag: str) -> dict[str, pl.DataFrame]:
     mats = {}
     for name in MATRICES:
-        with step(f"matriz {name} ({tag})"):
+        with step(f"matrix {name} ({tag})"):
             mats[name] = covisitation(events, name)
             mats[name].write_parquet(WORK_DIR / f"covisit_{name}_{tag}.parquet")
-        print(f"  → {fmt_int(mats[name]['aid_x'].n_unique())} itens com vizinhos · {fmt_int(mats[name].height)} linhas")
+        print(f"  → {fmt_int(mats[name]['aid_x'].n_unique())} items with neighbors · {fmt_int(mats[name].height)} rows")
     return mats
 
 
 # %% [markdown]
-# ### 3.1 A versão em blocos é igual à força bruta?
+# ### 3.1 Is the block version equal to brute force?
 #
-# Blocos, partições e somas parciais são onde um bug passaria despercebido. Comparo o resultado com uma implementação
-# ingênua em Python puro, que percorre todos os pares de cada sessão, em 2.000 sessões sorteadas, com blocos minúsculos
-# para forçar muitas partições e compactações.
+# Blocks, partitions and partial sums are where a bug would go unnoticed. I compare the result with a naive
+# pure-Python implementation, which walks every pair of every session, on 2,000 random sessions, with tiny blocks
+# to force many partitions and compactions.
 
 # %%
 def covisitation_bruteforce(events: pl.DataFrame, name: str) -> dict[int, list[tuple[int, float]]]:
@@ -359,7 +359,7 @@ def covisitation_bruteforce(events: pl.DataFrame, name: str) -> dict[int, list[t
     total: dict[tuple[int, int], float] = {}
     for (_,), g in events.group_by("session", maintain_order=True):
         rows = list(zip(g["aid"].to_list(), g["ts"].to_list(), g["type"].to_list()))
-        rows = [r for r in rows if r[2] > 0 or not (name == "buy2buy")][-TAIL:]      # cauda refeita aqui, sem usar session_tail
+        rows = [r for r in rows if r[2] > 0 or not (name == "buy2buy")][-TAIL:]      # tail rebuilt here, without using session_tail
         best: dict[tuple[int, int], float] = {}
         for ax, tx, _ in rows:
             for ay, ty, kind_y in rows:
@@ -389,14 +389,14 @@ for name in MATRICES:
         g_aids, g_w = zip(*got[ax])
         r_aids, r_w = zip(*pairs)
         assert np.allclose(g_w, r_w, rtol=1e-4), (name, ax)
-        if MATRICES[name]["weight"] != "time":          # pesos inteiros: a ordem tem de ser idêntica
+        if MATRICES[name]["weight"] != "time":          # integer weights: the order must be identical
             assert g_aids == r_aids, (name, ax)
-    print(f"OK: {name} idêntica à força bruta ({fmt_int(len(ref))} itens)")
+    print(f"OK: {name} identical to brute force ({fmt_int(len(ref))} items)")
 AID_PARTS, PAIRS_PER_CHUNK = saved
 del sample, ours, ref, got
 
 # %%
-with step("matrizes (validação)"):
+with step("matrices (validation)"):
     val_events = pl.concat([local_train, local_val])
     N_TRAIN_SESS = local_train["session"].n_unique()
     del local_train
@@ -406,43 +406,43 @@ with step("matrizes (validação)"):
     gc.collect()
 
 # %% [markdown]
-# Sanidade: os vizinhos fazem sentido? Para o item mais popular da validação, mostro os 5 primeiros vizinhos de cada matriz
-# e quantas vezes cada um aparece nos eventos visíveis (os pesos são somas, então itens populares tendem a dominar).
+# Sanity: do the neighbors make sense? For the most popular validation item, show the first 5 neighbors of each matrix
+# and how many times each appears in the visible events (weights are sums, so popular items tend to dominate).
 
 # %%
 top_aid = local_val.group_by("aid").len().sort("len", descending=True)["aid"][0]
 for name, m in mats_val.items():
-    print(f"{name:13s} vizinhos de {top_aid}:", m.filter(pl.col("aid_x") == top_aid).head(5)["aid_y"].to_list())
+    print(f"{name:13s} neighbors of {top_aid}:", m.filter(pl.col("aid_x") == top_aid).head(5)["aid_y"].to_list())
 
 # %% [markdown]
-# ## 4. Gerador de candidatos e regras de ranqueamento
+# ## 4. Candidate generator and ranking rules
 #
-# Para cada sessão de validação:
+# For each validation session:
 #
-# - **histórico**: itens da sessão, do mais recente ao mais antigo;
-# - **vizinhos de clicks**: vizinhos (matriz `clicks`) de todos os itens do histórico, ordenados por quantas vezes aparecem;
-# - **vizinhos de compra**: vizinhos (`carts_orders`) de todos os itens do histórico, mais vizinhos (`buy2buy`) dos itens
-#   comprados ou postos no carrinho, ordenados por quantas vezes aparecem;
-# - itens já no histórico saem das listas de vizinhos;
-# - **populares**: os mais clicados e os mais pedidos da semana (eventos visíveis).
+# - **history**: session items, most recent first;
+# - **click neighbors**: neighbors (`clicks` matrix) of all history items, sorted by how many times they appear;
+# - **buy neighbors**: neighbors (`carts_orders`) of all history items, plus neighbors (`buy2buy`) of items
+#   ordered or added to cart, sorted by how many times they appear;
+# - items already in the history are removed from the neighbor lists;
+# - **popular**: the most clicked and most ordered of the week (visible events).
 #
-# Regras, iguais às da referência:
+# Rules, the same as the reference:
 #
-# - Sessão com **≥ 20 itens únicos**: o histórico já preenche a lista, então só reordeno o histórico.
-#   Clicks usa recência × tipo; carts/orders usam recência × tipo + 0,1 por ocorrência como vizinho `buy2buy`.
-# - Sessão com **< 20 itens únicos**: histórico inteiro, depois vizinhos, depois populares.
+# - Session with **≥ 20 unique items**: the history already fills the list, so I only reorder the history.
+#   Clicks uses recency × type; carts/orders use recency × type + 0.1 per occurrence as a `buy2buy` neighbor.
+# - Session with **< 20 unique items**: the whole history, then neighbors, then popular.
 
 # %%
 def history_frames(visible: pl.DataFrame) -> pl.DataFrame:
-    """Por sessão: lista por recência, número de itens únicos e scores ponderados (cauda longa)."""
+    """Per session: list by recency, number of unique items and weighted scores (long tail)."""
     n = pl.len().over("session")
     pos = pl.int_range(pl.len()).over("session")
     frac = pos / (n - 1).clip(lower_bound=1)
     tw = pl.col("type").replace_strict(TYPE_WEIGHT, return_dtype=pl.Float64)
     ev = visible.with_columns(
         pos=pos,
-        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) da referência
-        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) da referência
+        w_click=((2.0 ** (0.1 + 0.9 * frac)) - 1.0) * tw,     # logspace(0.1, 1) from the reference
+        w_buy=((2.0 ** (0.5 + 0.5 * frac)) - 1.0) * tw,       # logspace(0.5, 1) from the reference
     )
     per_aid = ev.group_by("session", "aid").agg(
         last=pl.col("pos").max(), w_click=pl.col("w_click").sum(), w_buy=pl.col("w_buy").sum(),
@@ -475,7 +475,7 @@ def popular(visible: pl.DataFrame, type_id: int, k: int = 100) -> list[int]:
 
 
 def candidate_pools(visible: pl.DataFrame, mats: dict) -> pl.DataFrame:
-    """Uma linha por sessão com as listas que alimentam as regras e a medição de recall."""
+    """One row per session with the lists that feed the rules and the recall measurement."""
     per_aid = history_frames(visible)
     hist_src = per_aid.select("session", "aid")
     buy_src = per_aid.filter(pl.col("is_buy")).select("session", "aid")
@@ -487,7 +487,7 @@ def candidate_pools(visible: pl.DataFrame, mats: dict) -> pl.DataFrame:
         .join(hist_src, on=["session", "aid"], how="anti")
     )
 
-    # sessões longas: reordenação do histórico (com bônus buy2buy para compras)
+    # long sessions: reorder the history (with buy2buy bonus for purchases)
     b2b_bonus = neighbor_counts(buy_src, mats["buy2buy"]).select("session", "aid", bonus=pl.col("cnt") * 0.1)
     long_buy = (
         pl.concat([per_aid.select("session", "aid", s=pl.col("w_buy")),
@@ -500,7 +500,7 @@ def candidate_pools(visible: pl.DataFrame, mats: dict) -> pl.DataFrame:
         .join(ranked_list(per_aid, "last", "hist"), on="session")
         .join(ranked_list(per_aid, "w_click", "hist_w_click", K), on="session")
         .join(ranked_list(long_buy, "s", "hist_w_buy", K), on="session")
-        .join(ranked_list(nb_click, ["cnt", "wsum"], "nb_click", 200), on="session", how="left")   # desempate pelo peso
+        .join(ranked_list(nb_click, ["cnt", "wsum"], "nb_click", 200), on="session", how="left")   # tie broken by weight
         .join(ranked_list(nb_buy, ["cnt", "wsum"], "nb_buy", 200), on="session", how="left")
         .with_columns(pl.col("nb_click", "nb_buy").fill_null(pl.lit([], dtype=pl.List(pl.Int32))))
     )
@@ -508,7 +508,7 @@ def candidate_pools(visible: pl.DataFrame, mats: dict) -> pl.DataFrame:
 
 
 def candidate_pools_chunked(visible: pl.DataFrame, mats: dict, n_chunks: int = 4) -> pl.DataFrame:
-    """Mesmo resultado de candidate_pools, por blocos de sessões: as junções com as matrizes são o pico de memória."""
+    """Same result as candidate_pools, by blocks of sessions: the joins with the matrices are the memory peak."""
     out = []
     for c in range(n_chunks):
         out.append(candidate_pools(visible.filter(pl.col("session") % n_chunks == c), mats))
@@ -532,18 +532,18 @@ def apply_rules(pools: pl.DataFrame, pop_clicks: list[int], pop_orders: list[int
     return wide.unpivot(index="session", variable_name="type", value_name="pred")
 
 
-with step("candidatos (validação)"):
+with step("candidates (validation)"):
     pop_clicks_val = popular(local_val, 0)
     pop_orders_val = popular(local_val, 2)
     pools_val = candidate_pools_chunked(local_val, mats_val)
 
 # %% [markdown]
-# ## 5. Recall dos candidatos
+# ## 5. Candidate recall
 #
-# Antes de qualquer regra, a pergunta é: **o item certo está entre os candidatos?** Para cada K, junto
-# histórico + vizinhos + populares, nessa ordem, corto em K e calculo a nota com a **ordenação perfeita**
-# (acertos limitados a 20, denominador oficial). Esse é o teto que um ranker conseguiria com K candidatos.
-# A linha "só histórico" repete o teto do notebook 01.
+# Before any rule, the question is: **is the right item among the candidates?** For each K, I concatenate
+# history + neighbors + popular, in that order, cut at K and compute the score with **perfect ordering**
+# (hits capped at 20, official denominator). That is the ceiling a ranker could reach with K candidates.
+# The "history only" line repeats the ceiling of notebook 01.
 
 # %%
 def pool_expr(kind: str, include_nb: bool, pop: list[int]) -> pl.Expr:
@@ -564,40 +564,40 @@ def ceiling_at(pools: pl.DataFrame, labels: pl.DataFrame, k: int, include_nb: bo
 
 
 rows = []
-with step("recall dos candidatos"):
+with step("candidate recall"):
     for k in [20, 50, 100, 200]:
-        rows.append({"candidatos": "só histórico + populares", "K": k, **ceiling_at(pools_val, local_labels, k, False)})
-        rows.append({"candidatos": "histórico + co-visitação + populares", "K": k, **ceiling_at(pools_val, local_labels, k, True)})
-cand = pl.DataFrame(rows).rename({"score": "teto da nota"})
-display(cand.with_columns(pl.col(TYPES + ["teto da nota"]).round(4)))
+        rows.append({"candidates": "history + popular only", "K": k, **ceiling_at(pools_val, local_labels, k, False)})
+        rows.append({"candidates": "history + co-visitation + popular", "K": k, **ceiling_at(pools_val, local_labels, k, True)})
+cand = pl.DataFrame(rows).rename({"score": "score ceiling"})
+display(cand.with_columns(pl.col(TYPES + ["score ceiling"]).round(4)))
 
 fig, ax = plt.subplots(figsize=(10, 3.8))
-for name, style in [("só histórico + populares", dict(color=VARIANT_COLORS["B2"], ls="--")),
-                    ("histórico + co-visitação + populares", dict(color=VARIANT_COLORS["V1"]))]:
-    d = cand.filter(pl.col("candidatos") == name)
-    ax.plot(d["K"], d["teto da nota"], marker="o", ms=7, label=name, **style)
-    ax.text(d["K"][-1] * 1.05, d["teto da nota"][-1], f"{d['teto da nota'][-1]:.3f}", va="center", color=INK)
+for name, style in [("history + popular only", dict(color=VARIANT_COLORS["B2"], ls="--")),
+                    ("history + co-visitation + popular", dict(color=VARIANT_COLORS["V1"]))]:
+    d = cand.filter(pl.col("candidates") == name)
+    ax.plot(d["K"], d["score ceiling"], marker="o", ms=7, label=name, **style)
+    ax.text(d["K"][-1] * 1.05, d["score ceiling"][-1], f"{d['score ceiling'][-1]:.3f}", va="center", color=INK)
 ax.set_xscale("log")
 ax.set_xticks([20, 50, 100, 200], ["20", "50", "100", "200"])
 ax.set_xlim(17, 280)
-ax.set_xlabel("K candidatos por sessão e tipo (escala log)")
-ax.set_ylabel("nota com ordenação perfeita")
-ax.set_title("Recall dos candidatos: teto da nota ponderada por número de candidatos")
+ax.set_xlabel("K candidates per session and type (log scale)")
+ax.set_ylabel("score with perfect ordering")
+ax.set_title("Candidate recall: ceiling of the weighted score by number of candidates")
 ax.legend(loc="lower right")
 show("v1_01_recall_candidatos")
 
 # %%
-ceil_of = lambda nb, k: cand.filter(pl.col("candidatos").str.contains("co-visitação") == nb).filter(pl.col("K") == k)["teto da nota"][0]
-display(Markdown(f"""**Leitura.** Com 20 candidatos, a co-visitação leva o teto de {br(ceil_of(False, 20), 3)} para {br(ceil_of(True, 20), 3)}. O teto chega a
-**{br(ceil_of(True, 100), 3)} com 100 candidatos** e {br(ceil_of(True, 200), 3)} com 200. Sem co-visitação, passar de 20 para 200 candidatos leva o teto de
-{br(ceil_of(False, 20), 3)} para {br(ceil_of(False, 200), 3)}: o histórico acaba. A distância entre o teto e a nota das regras (seção 6) é o espaço de um ranker."""))
+ceil_of = lambda nb, k: cand.filter(pl.col("candidates").str.contains("co-visitation") == nb).filter(pl.col("K") == k)["score ceiling"][0]
+display(Markdown(f"""**Reading.** With 20 candidates, co-visitation takes the ceiling from {br(ceil_of(False, 20), 3)} to {br(ceil_of(True, 20), 3)}. The ceiling reaches
+**{br(ceil_of(True, 100), 3)} with 100 candidates** and {br(ceil_of(True, 200), 3)} with 200. Without co-visitation, going from 20 to 200 candidates takes the ceiling from
+{br(ceil_of(False, 20), 3)} to {br(ceil_of(False, 200), 3)}: history runs out. The distance between the ceiling and the score of the rules (section 6) is the room for a ranker."""))
 
 # %% [markdown]
-# ## 6. Regras de ranqueamento: V1 contra B2
+# ## 6. Ranking rules: V1 against B2
 
 # %%
 def b2_preds(pools: pl.DataFrame, pop_clicks: list[int], pop_orders: list[int]) -> pl.DataFrame:
-    """B2 do notebook 01 reconstruído a partir das mesmas listas: recência para clicks, recência × tipo para compras."""
+    """B2 of notebook 01 rebuilt from the same lists: recency for clicks, recency × type for purchases."""
     wide = pools.select(
         "session",
         clicks=pl.concat_list("hist", lit_list(pop_clicks)).list.unique(maintain_order=True).list.head(K),
@@ -606,26 +606,26 @@ def b2_preds(pools: pl.DataFrame, pop_clicks: list[int], pop_orders: list[int]) 
     return wide.unpivot(index="session", variable_name="type", value_name="pred")
 
 
-with step("regras V1 + B2"):
+with step("V1 + B2 rules"):
     preds_b2 = b2_preds(pools_val, pop_clicks_val, pop_orders_val)
     preds_v1 = apply_rules(pools_val, pop_clicks_val, pop_orders_val)
     res = pl.DataFrame([
-        {"variante": "B2 (notebook 01, reconstruído)", **recall_at_k(preds_b2, local_labels)},
-        {"variante": "V1 · co-visitação + regras", **recall_at_k(preds_v1, local_labels)},
-    ]).rename({"score": "nota ponderada"})
-display(res.with_columns(pl.exclude("variante").round(4)))
+        {"variant": "B2 (notebook 01, rebuilt)", **recall_at_k(preds_b2, local_labels)},
+        {"variant": "V1 · co-visitation + rules", **recall_at_k(preds_v1, local_labels)},
+    ]).rename({"score": "weighted score"})
+display(res.with_columns(pl.exclude("variant").round(4)))
 
 # %%
 rb, rv = res.row(0, named=True), res.row(1, named=True)
-display(Markdown(f"""**Leitura.** O B2 reconstruído dá {br(rb['nota ponderada'])}, contra 0,4829 no notebook 01. A pequena diferença vem de carts, que aqui completa a
-lista com os populares de orders, como no V1. O **V1 marca {br(rv['nota ponderada'])}** ({br(rv['nota ponderada'] - rb['nota ponderada'], 4, True)} sobre o B2): clicks
-{br(rb['clicks'], 3)} → {br(rv['clicks'], 3)}, carts {br(rb['carts'], 3)} → {br(rv['carts'], 3)} e orders {br(rb['orders'], 3)} → {br(rv['orders'], 3)}. O notebook de
-referência relata CV 0,5647 com as mesmas regras; a diferença para o nosso V1 é de {br(rv['nota ponderada'] - 0.5647, 4, True)}, com outro sorteio de validação."""))
-if N_TRAIN_SESS > 1_000_000:       # o B2 não usa matrizes: tem de repetir o valor já conhecido
-    assert abs(rb["nota ponderada"] - 0.4827) < 5e-4, rb
+display(Markdown(f"""**Reading.** The rebuilt B2 gives {br(rb['weighted score'])}, against 0.4829 in notebook 01. The small difference comes from carts, which here fills the
+list with the popular orders, as in V1. **V1 scores {br(rv['weighted score'])}** ({br(rv['weighted score'] - rb['weighted score'], 4, True)} over B2): clicks
+{br(rb['clicks'], 3)} → {br(rv['clicks'], 3)}, carts {br(rb['carts'], 3)} → {br(rv['carts'], 3)} and orders {br(rb['orders'], 3)} → {br(rv['orders'], 3)}. The reference
+notebook reports CV 0.5647 with the same rules; the difference to our V1 is {br(rv['weighted score'] - 0.5647, 4, True)}, with another validation draw."""))
+if N_TRAIN_SESS > 1_000_000:       # B2 uses no matrices: it has to repeat the known value
+    assert abs(rb["weighted score"] - 0.4827) < 5e-4, rb
 
 # %% [markdown]
-# ### 6.1 Onde o ganho aparece: nota por tamanho do histórico visível
+# ### 6.1 Where the gain shows up: score by length of visible history
 
 # %%
 buckets = [("1", 1, 1), ("2–3", 2, 3), ("4–7", 4, 7), ("8–15", 8, 15), ("16+", 16, 10**9)]
@@ -636,14 +636,14 @@ for name, lo, hi in buckets:
     lab = local_labels.join(ids, on="session", how="semi")
     for var, p in [("B2", preds_b2), ("V1", preds_v1)]:
         r = recall_at_k(p.join(ids, on="session", how="semi"), lab)
-        by_bucket.append({"histórico visível": name, "sessões": ids.height, "variante": var, **r})
+        by_bucket.append({"visible history": name, "sessions": ids.height, "variant": var, **r})
 by_bucket = pl.DataFrame(by_bucket)
 
 fig, axes = plt.subplots(1, 3, figsize=(12, 3.6), sharey=True)
 xs = np.arange(len(buckets))
 for ax, t in zip(axes, TYPES):
     for var in ["B2", "V1"]:
-        d = by_bucket.filter(pl.col("variante") == var)
+        d = by_bucket.filter(pl.col("variant") == var)
         ax.plot(xs, d[t], marker="o", ms=6, color=COLORS[t] if var == "V1" else VARIANT_COLORS["B2"],
                 ls="-" if var == "V1" else "--", label=var)
     ax.set_xticks(xs, [b[0] for b in buckets])
@@ -652,34 +652,34 @@ for ax, t in zip(axes, TYPES):
     ax.set_ylim(0, 1)
     ax.legend(loc="lower right")
 axes[0].set_ylabel("Recall@20")
-fig.supxlabel("eventos visíveis na sessão de validação", color=INK_2, fontsize=10)
-fig.suptitle("V1 (cheio) contra B2 (tracejado), por tipo e tamanho do histórico", x=0.01, ha="left",
+fig.supxlabel("visible events in the validation session", color=INK_2, fontsize=10)
+fig.suptitle("V1 (solid) against B2 (dashed), by type and history length", x=0.01, ha="left",
              fontweight="bold", fontsize=12)
 plt.tight_layout()
 show("v1_02_recall_por_tamanho")
-display(by_bucket.pivot(on="variante", index=["histórico visível", "sessões"], values="score")
-        .with_columns(ganho=pl.col("V1") - pl.col("B2")).with_columns(pl.col("B2", "V1", "ganho").round(4)))
+display(by_bucket.pivot(on="variant", index=["visible history", "sessions"], values="score")
+        .with_columns(gain=pl.col("V1") - pl.col("B2")).with_columns(pl.col("B2", "V1", "gain").round(4)))
 
 # %%
-bk = {(r["histórico visível"], r["variante"]): r["score"] for r in by_bucket.iter_rows(named=True)}
-display(Markdown(f"""**Leitura.** Com 1 evento visível, a nota vai de {br(bk['1', 'B2'], 3)} a {br(bk['1', 'V1'], 3)}
-({br(bk['1', 'V1'] - bk['1', 'B2'], 3, True)}); com 16 ou mais, de {br(bk['16+', 'B2'], 3)} a {br(bk['16+', 'V1'], 3)}
-({br(bk['16+', 'V1'] - bk['16+', 'B2'], 3, True)}). Nas sessões longas a regra quase só reordena o histórico."""))
+bk = {(r["visible history"], r["variant"]): r["score"] for r in by_bucket.iter_rows(named=True)}
+display(Markdown(f"""**Reading.** With 1 visible event, the score goes from {br(bk['1', 'B2'], 3)} to {br(bk['1', 'V1'], 3)}
+({br(bk['1', 'V1'] - bk['1', 'B2'], 3, True)}); with 16 or more, from {br(bk['16+', 'B2'], 3)} to {br(bk['16+', 'V1'], 3)}
+({br(bk['16+', 'V1'] - bk['16+', 'B2'], 3, True)}). In long sessions the rule almost only reorders the history."""))
 
 # %% [markdown]
-# ## 7. Submissão V1 sobre o test.jsonl real
+# ## 7. V1 submission on the real test.jsonl
 #
-# As matrizes são recalculadas sobre o treino completo + `test.jsonl` (4 semanas + a semana de teste), como no Kaggle.
-# Fica **desligado por padrão** (`OTTO_SUBMISSION=1` liga): este estudo usa só a validação local.
+# The matrices are recomputed on the full training data + `test.jsonl` (4 weeks + the test week), as on Kaggle.
+# It is **off by default** (`OTTO_SUBMISSION=1` turns it on): this study uses only local validation.
 
 # %%
 del mats_val, pools_val, preds_b2, preds_v1, local_val, local_labels
 _ = gc.collect()
 
 if MAKE_SUBMISSION:
-    with step("matrizes (submissão)"):
+    with step("matrices (submission)"):
         mats_lb = build_matrices(pl.concat([train, test]), "lb")
-    with step("submissão V1"):
+    with step("V1 submission"):
         pools_lb = candidate_pools_chunked(test, mats_lb)
         sub_preds = apply_rules(pools_lb, popular(test, 0), popular(test, 2))
         submission = sub_preds.select(
@@ -688,45 +688,45 @@ if MAKE_SUBMISSION:
         )
         submission.write_csv(WORK_DIR / "submission.csv")
     assert submission.height == test["session"].n_unique() * 3
-    print(f"submission.csv: {fmt_int(submission.height)} linhas")
+    print(f"submission.csv: {fmt_int(submission.height)} rows")
 
 # %% [markdown]
 # ## 8. Custo e resultados salvos
 
 # %%
 display(pl.DataFrame(STEP_LOG))
-print(f"Tempo total: {sum(s['segundos'] for s in STEP_LOG) / 60:,.1f} min · "
-      f"pico real de memória do processo: {max(s['pico_gb'] for s in STEP_LOG):,.1f} GB")
+print(f"Total time: {sum(s['seconds'] for s in STEP_LOG) / 60:,.1f} min · "
+      f"actual peak memory of the process: {max(s['peak_gb'] for s in STEP_LOG):,.1f} GB")
 
 RESULTS.update({
-    "versoes": {"python": platform.python_version(), "polars": pl.__version__},
-    "maquina": {"cpus": os.cpu_count(), "ram_gb": round(psutil.virtual_memory().total / 1e9, 1)},
+    "versions": {"python": platform.python_version(), "polars": pl.__version__},
+    "machine": {"cpus": os.cpu_count(), "ram_gb": round(psutil.virtual_memory().total / 1e9, 1)},
     "params": {"tail": TAIL, "matrices": MATRICES, "aid_parts": AID_PARTS, "pairs_per_chunk": PAIRS_PER_CHUNK},
-    "recall_candidatos": cand.to_dicts(),
-    "resultados": res.to_dicts(),
-    "por_tamanho": by_bucket.to_dicts(),
-    "custo": STEP_LOG,
+    "candidate_recall": cand.to_dicts(),
+    "results": res.to_dicts(),
+    "by_length": by_bucket.to_dicts(),
+    "cost": STEP_LOG,
 })
 _ = (WORK_DIR / "results_v1.json").write_text(json.dumps(RESULTS, indent=2, ensure_ascii=False, default=str))
 
 # %% [markdown]
-# ## 9. Conclusões
+# ## 9. Conclusions
 
 # %%
-cost = {s["etapa"]: s["segundos"] for s in STEP_LOG}
+cost = {s["step"]: s["seconds"] for s in STEP_LOG}
 display(Markdown(f"""
 | | |
 |---|---|
-| Nota local | **V1 = {br(rv['nota ponderada'])}** contra B2 = {br(rb['nota ponderada'])} ({br(rv['nota ponderada'] - rb['nota ponderada'], 4, True)}) |
-| Teto dos candidatos | {' · '.join(f"{br(ceil_of(True, k), 3)} (K = {k})" for k in (20, 50, 100, 200))} |
-| Correção | matrizes em blocos iguais a uma força bruta independente, com sessões curtas incluídas |
-| Custo (4 CPUs) | 3 matrizes em {cost['matrizes (validação)'] / 60:.0f} min; pico de memória de {max(s['pico_gb'] for s in STEP_LOG):.0f} GB |
+| Local score | **V1 = {br(rv['weighted score'])}** against B2 = {br(rb['weighted score'])} ({br(rv['weighted score'] - rb['weighted score'], 4, True)}) |
+| Candidate ceiling | {' · '.join(f"{br(ceil_of(True, k), 3)} (K = {k})" for k in (20, 50, 100, 200))} |
+| Correctness | block matrices equal to an independent brute force, with short sessions included |
+| Cost (4 CPUs) | 3 matrices in {cost['matrices (validation)'] / 60:.0f} min; peak memory of {max(s['peak_gb'] for s in STEP_LOG):.0f} GB |
 """))
 
 # %% [markdown]
-# **Limitações**
+# **Limitations**
 #
-# - As matrizes usam eventos visíveis da própria semana avaliada, como no protocolo da competição.
-# - A nota local não foi comparada com a nota oficial (nenhuma submissão foi feita).
+# - The matrices use visible events of the evaluated week itself, as in the competition protocol.
+# - The local score was not compared with the official score (no submission was made).
 #
-# **Próximo passo:** [notebook 03](03_ablacoes.py), ablações baratas sobre a mesma validação.
+# **Next step:** [notebook 03](03_ablacoes.py), cheap ablations on the same validation.

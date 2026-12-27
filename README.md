@@ -58,7 +58,8 @@ Gains with 95% intervals (paired bootstrap): V1.1 over V1, +0.0031 (+0.0029 to +
 | batch prediction | the same `recommend` function in batch and in the API | [`recommend.py`](src/session_recommender/recommend.py), [`api.py`](src/session_recommender/api.py) |
 | adopt the best score | an A/B test with its rule written in advance | [`experiment.py`](src/session_recommender/experiment.py) |
 
-The five notebooks, in the order the model evolved. **The notebooks are written in Portuguese.**
+The five notebooks, in the order the model evolved. Their text and code are in English; the outputs saved in the executed
+versions, including chart labels, are from the original runs and are still in Portuguese.
 
 | Step | Score | What it taught | Why it led to the next |
 |---|---|---|---|
