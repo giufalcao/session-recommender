@@ -27,7 +27,13 @@ from session_recommender.split import (
     split_by_time,
     truncate_sessions,
 )
-from session_recommender.store import ArtifactStore, EvaluationReport, PublishError, write_table
+from session_recommender.store import (
+    ArtifactStore,
+    EvaluationReport,
+    PublishError,
+    model_fingerprint,
+    write_table,
+)
 
 
 class Pipeline:
@@ -93,9 +99,8 @@ class Pipeline:
         reference = self._load_trained(reference_name)
         visible, labels = self._read("visible"), self._read_labels()
         if candidate.ranker_models or reference.ranker_models:
-            evaluation_ids = self._read_session_ids(
-                "evaluation_sessions"
-            )  # the other half trained the ranker
+            # The other half trained the ranker.
+            evaluation_ids = self._read_session_ids("evaluation_sessions")
             visible = visible.join(evaluation_ids, on="session_id", how="semi", maintain_order="left")
             labels = labels.join(evaluation_ids, on="session_id", how="semi", maintain_order="left")
         candidate_hits, reference_hits = (
@@ -113,6 +118,7 @@ class Pipeline:
             ci_low=gain.ci_low,
             ci_high=gain.ci_high,
             approved=gain.is_positive,
+            model_fingerprint=model_fingerprint(candidate.ranker_models),
         )
         self._store.save_report(report)
         return report.model_dump_json(indent=2, exclude={"candidate"})

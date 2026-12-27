@@ -1,5 +1,6 @@
 """Artifacts, reports and the versions in use, on disk. Nothing is ever left half written."""
 
+import hashlib
 import json
 import shutil
 import tempfile
@@ -29,6 +30,17 @@ class EvaluationReport(StrictModel):
     ci_low: float
     ci_high: float
     approved: bool
+    model_fingerprint: str | None = None  # None: the version has no ranker
+
+
+def model_fingerprint(models: RankerModels | None) -> str | None:
+    """Identifies the ranker that was evaluated, so that no other one is published in its place."""
+    if not models:
+        return None
+    digest = hashlib.sha256()
+    for event_type in EventType:
+        digest.update(models[event_type].model_to_string().encode())
+    return digest.hexdigest()
 
 
 class Deployment(StrictModel):
@@ -107,8 +119,11 @@ class ArtifactStore:
         report = self._load_report(name)
         if not report.approved:
             raise PublishError(f"{name} did not beat {report.reference} in the offline evaluation")
-        if self.load(name, Scope.FULL).config != report.candidate:
+        artifacts = self.load(name, Scope.FULL)
+        if artifacts.config != report.candidate:
             raise PublishError(f"the configuration of {name} changed after the evaluation")
+        if model_fingerprint(artifacts.ranker_models) != report.model_fingerprint:
+            raise PublishError(f"the model of {name} changed after the evaluation")
 
     def _load_report(self, name: str) -> EvaluationReport:
         path = self._report_path(name)

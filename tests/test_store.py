@@ -1,13 +1,14 @@
 from dataclasses import replace
 from pathlib import Path
 
+import lightgbm as lgb
 import pytest
 
 from session_recommender.artifacts import Artifacts
 from session_recommender.config import ExperimentConfig, load_yaml
 from session_recommender.recommend import recommend
 from session_recommender.schema import Scope
-from session_recommender.store import ArtifactStore, EvaluationReport, PublishError
+from session_recommender.store import ArtifactStore, EvaluationReport, PublishError, model_fingerprint
 from tests.conftest import CONFIGS, Validation
 
 EXPERIMENT = load_yaml(CONFIGS / "ab_v1_1_vs_v2.yaml", ExperimentConfig)
@@ -29,6 +30,7 @@ def save_version(
             ci_low=0.05 if approved else -0.05,
             ci_high=0.15,
             approved=approved,
+            model_fingerprint=model_fingerprint(artifacts.ranker_models),
         )
     )
 
@@ -100,6 +102,21 @@ def test_a_version_changed_after_the_evaluation_cannot_go_live(
     )
     store.save(replace(rules_artifacts, config=changed), Scope.FULL)
     with pytest.raises(PublishError, match="changed after"):
+        store.publish("second", EXPERIMENT)
+
+
+def test_a_model_changed_after_the_evaluation_cannot_go_live(
+    store: ArtifactStore, ranker_artifacts: Artifacts
+) -> None:
+    save_version(store, ranker_artifacts, "second", reference="first")
+    assert ranker_artifacts.ranker_models is not None
+    other = {
+        event_type: lgb.Booster(model_str=model.model_to_string(num_iteration=1))
+        for event_type, model in ranker_artifacts.ranker_models.items()
+    }
+    config = ranker_artifacts.config.model_copy(update={"name": "second"})
+    store.save(replace(ranker_artifacts, config=config, ranker_models=other), Scope.FULL)
+    with pytest.raises(PublishError, match="model of second changed"):
         store.publish("second", EXPERIMENT)
 
 

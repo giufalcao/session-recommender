@@ -373,6 +373,18 @@ Medido nas listas de B2, V1.1 e V2 para as mesmas 891.524 sessões de avaliaçã
 **O que continua sem medida:** latência com API e pedidos simultâneos, tempo e popularidade da V2.1, matrizes feitas só com dados
 do passado, produtos novos e o efeito causal sobre as compras.
 
+### O que não testei
+
+Não testei embeddings de itens nem modelos sequenciais. Soluções públicas que foram mais longe na OTTO juntaram similaridade de
+embeddings aos candidatos da co-visitação (a [do 3º lugar](https://github.com/cdeotte/Kaggle-OTTO-Comp) usa um XGBoost por alvo e
+rodou em 20 CPUs, 256 GB de RAM e GPU). Seria o próximo experimento: mais uma fonte de candidatos, julgada pelo teto dos candidatos
+e pela mesma regra de decisão.
+
+### O que decidiria numa loja
+
+Não há dados para afirmar ganho de venda. Antes de um teste A/B, faltam definir o menor ganho que paga um segundo pipeline e a meta de
+latência. Do lado do custo: cada réplica da API carrega as matrizes (~2 GB na V2), e refazer uma versão leva ~20 min em 4 CPUs.
+
 ## Escala
 
 Estudo de 27/12/2026. **Nada desta seção foi implementado ou medido em Spark.** Os volumes de hoje são medidos; os de 100 GB e 1 TB e os
@@ -468,9 +480,6 @@ Hoje a API carrega as matrizes inteiras em memória (cerca de 2 GB), e cada rép
 
 - Não há servidor, tráfego real, autenticação nem limite de pedidos. A API deve ficar atrás de um gateway.
 - A latência com API e pedidos simultâneos não foi medida.
-- A divisão entre treino e avaliação do ranker é recalculada a cada comando, em vez de salva; trocar a versão do polars entre
-  `train` e `evaluate` misturaria as metades e inflaria a nota.
-- `publish` compara a configuração, não os arquivos do modelo: um modelo retreinado depois da avaliação é aceito.
 - As pastas de artefatos são criadas com permissão 0700. No Linux, rode o container com o mesmo usuário (`--user`).
 - Uma falha ao gravar o registro de exposição derruba a resposta da API.
 - Parte dos parâmetros que mudam o modelo está fixa no código, como a cauda de 30 eventos por sessão.
