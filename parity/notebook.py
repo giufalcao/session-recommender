@@ -9,10 +9,10 @@
 # ---
 
 # %% [markdown]
-# # OTTO: paridade do pacote com os notebooks
+# # OTTO: does the package reproduce the notebooks?
 #
-# Gerado de `parity/notebook.py`. A etapa `sample` compara as funções dos notebooks com as do pacote
-# numa amostra de sessões inteiras. A etapa `full` roda os comandos do pacote nos dados completos.
+# Generated from `parity/notebook.py`. The `sample` stage compares the functions of the notebooks with those
+# of the package on a sample of whole sessions. The `full` stage runs the package commands on the full data.
 
 # %%
 import os
@@ -31,17 +31,17 @@ TEMP = Path("/kaggle/temp")
 WORKING = Path("/kaggle/working")
 
 versions = f"Python {sys.version.split()[0]} · polars {pl.__version__} · LightGBM {lightgbm.__version__}"
-print(f"etapa {STAGE} · {versions}")
+print(f"stage {STAGE} · {versions}")
 
 # %%
 found = sorted(INPUT.rglob("preflight.py"))
-assert len(found) == 1, f"esperava um bundle do pacote, achei {found}"
+assert len(found) == 1, f"expected one bundle of the package, found {found}"
 BUNDLE = TEMP / "bundle"
 shutil.copytree(found[0].parents[1], BUNDLE, dirs_exist_ok=True)
 sys.path.insert(0, str(BUNDLE))
 bundled = (BUNDLE / "VERSION").read_text().strip()
-assert bundled == VERSION, f"o dataset montado é do commit {bundled}, não do {VERSION}"
-print(f"pacote do commit {VERSION}")
+assert bundled == VERSION, f"the mounted dataset is from commit {bundled}, not {VERSION}"
+print(f"package from commit {VERSION}")
 
 from parity.check import judge, parse_evaluation, parse_sessions  # noqa: E402
 from parity.preflight import find_one, require_polars  # noqa: E402
@@ -64,14 +64,14 @@ def step(name: str, *arguments: str) -> str:
         print(failed.result.output)
         raise
     print(result.output)
-    print(f"{name}: {result.seconds:,.0f} s, pico de {result.peak_gb:.1f} GB")
+    print(f"{name}: {result.seconds:,.0f} s, peak of {result.peak_gb:.1f} GB")
     return result.output
 
 
 # %%
 if STAGE == "sample":
     sample = TEMP / "sample.jsonl"
-    print(f"{sample_sessions(RAW, sample):,} sessões na amostra")
+    print(f"{sample_sessions(RAW, sample):,} sessions in the sample")
     os.environ["PARITY_RAW_PATH"] = str(sample)
     step("parity_tests", "pytest", "tests/test_notebook_parity.py", "-v", "-p", "no:cacheprovider")
 
@@ -94,5 +94,5 @@ if STAGE == "full":
     verdicts = judge(sessions, first, second)
     (WORKING / "verdicts.json").write_text("[" + ",".join(v.model_dump_json() for v in verdicts) + "]")
     for verdict in verdicts:
-        result = "passou" if verdict.passed else "FALHOU"
-        print(f"{verdict.name}: notebook {verdict.expected} · pacote {verdict.measured} · {result}")
+        result = "passed" if verdict.passed else "FAILED"
+        print(f"{verdict.name}: notebook {verdict.expected} · package {verdict.measured} · {result}")

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Envia o pacote como dataset privado e roda o notebook de paridade no Kaggle.
-# Uso: KAGGLE_USER=<usuario> ./parity/push.sh <sample|full>
+# Uploads the package as a private dataset and runs the parity notebook on Kaggle.
+# Usage: KAGGLE_USER=<user> ./parity/push.sh <sample|full>
 set -euo pipefail
 stage="${1:-}"
 case "$stage" in
   sample) slug=otto-paridade-amostra; title="OTTO paridade amostra" ;;
   full) slug=otto-paridade-completa; title="OTTO paridade completa" ;;
-  *) echo "uso: $0 <sample|full>" >&2; exit 2 ;;
+  *) echo "usage: $0 <sample|full>" >&2; exit 2 ;;
 esac
-owner="${KAGGLE_USER:?defina KAGGLE_USER com o seu usuário do Kaggle}"
+owner="${KAGGLE_USER:?set KAGGLE_USER to your Kaggle user}"
 dataset="$owner/session-recommender-paridade"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="$(mktemp -d)"

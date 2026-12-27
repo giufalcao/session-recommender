@@ -1,145 +1,142 @@
 # session-recommender
 
-**Do notebook ao pacote pronto para produção:** um recomendador por sessão para e-commerce, com três objetivos (clicks, carts e
-orders), construído sobre os dados da competição [OTTO](https://www.kaggle.com/competitions/otto-recommender-system) do Kaggle.
+**From notebooks to a production-ready package:** a session-based recommender for e-commerce with three targets (clicks, carts and
+orders), built on the data of the Kaggle [OTTO](https://www.kaggle.com/competitions/otto-recommender-system) competition.
 
-"Pronto para produção" quer dizer: pacote testado, configuração validada, API, container, publicação de versões e teste A/B.
-**Não há deploy num servidor nem tráfego real**, e o que falta está em [Limites e próximos passos](#limites-e-próximos-passos).
+"Production-ready" means: a tested package, validated configuration, an API, a container, versioned publishing and an A/B test.
+**There is no deployed server and no real traffic.** What is missing is listed in [Limits and next steps](#limits-and-next-steps).
 
-## Índice
+## Contents
 
-1. [O problema](#o-problema)
-2. [Resultados](#resultados)
-3. [Do notebook ao pacote](#do-notebook-ao-pacote)
-4. [Arquitetura](#arquitetura)
-5. [Como rodar](#como-rodar)
-6. [Paridade com os notebooks](#paridade-com-os-notebooks)
-7. [Teste A/B e publicação de versões](#teste-ab-e-publicação-de-versões)
-8. [Decisões](#decisões)
-9. [Escala](#escala)
-10. [Limites e próximos passos](#limites-e-próximos-passos)
-11. [Dados e licença](#dados-e-licença)
+1. [The problem](#the-problem)
+2. [Results](#results)
+3. [From notebook to package](#from-notebook-to-package)
+4. [Architecture](#architecture)
+5. [How to run](#how-to-run)
+6. [Parity with the notebooks](#parity-with-the-notebooks)
+7. [A/B test and publishing](#ab-test-and-publishing)
+8. [Decisions](#decisions)
+9. [Scaling](#scaling)
+10. [Limits and next steps](#limits-and-next-steps)
+11. [Data and license](#data-and-license)
 
-## O problema
+## The problem
 
-Dada a sequência de eventos de uma sessão (cliques, itens no carrinho, pedidos), prever 20 itens para cada tipo de evento que vem
-depois. São 216,7 milhões de eventos de treino, 12,9 milhões de sessões e 1,86 milhão de itens, de quatro semanas de 2022.
+Given the events of a session (clicks, adds to cart, orders), predict 20 items for each type of event that comes next. The training
+data has 216.7 million events, 12.9 million sessions and 1.86 million items, from four weeks of 2022.
 
-Métrica: Recall@20 ponderado (0,10 clicks + 0,30 carts + 0,60 orders). A validação local usa a última semana do treino, com o mesmo
-protocolo de truncamento e rótulos do [script oficial](https://github.com/otto-de/recsys-dataset/blob/main/src/testset.py)
-(1.783.737 sessões). Os rankers treinam numa metade da validação e são medidos na outra (891.524 sessões). Nada foi submetido ao Kaggle.
+Metric: weighted Recall@20 (0.10 clicks + 0.30 carts + 0.60 orders). Local validation holds out the last week of the training data,
+with the same truncation and labeling protocol as the [official script](https://github.com/otto-de/recsys-dataset/blob/main/src/testset.py)
+(1,783,737 sessions). The rankers train on one half of validation and are measured on the other (891,524 sessions). Nothing was
+submitted to Kaggle.
 
-## Resultados
+## Results
 
-| Versão | O que mudou | Validação inteira | Metade de avaliação | No pacote |
+| Version | What changed | Full validation | Evaluation half | In the package |
 |---|---|---|---|---|
-| Baseline (B2) | histórico da sessão por recência e tipo + populares | 0,4829 | 0,4831 | não |
-| V1 | + 3 matrizes de co-visitação e regras | 0,5638 | não medido | sim |
-| V1.1 | + matriz de compra para frente e decaimento de 1 h em clicks | 0,5670 | 0,5678 | sim |
-| V2 | + ranker LightGBM `lambdarank` por tipo, 30 features | não se aplica | 0,5754 | sim |
-| V2.1 | + 14 features de conversão do item e de sessão × item | não se aplica | **0,5790** | **não**, só no notebook 05 |
+| Baseline (B2) | session history by recency and type + popular items | 0.4829 | 0.4831 | no |
+| V1 | + 3 co-visitation matrices and rules | 0.5638 | not measured | yes |
+| V1.1 | + a buy-forward matrix and a 1 h decay on clicks | 0.5670 | 0.5678 | yes |
+| V2 | + one LightGBM `lambdarank` ranker per type, 30 features | not applicable | 0.5754 | yes |
+| V2.1 | + 14 item conversion and session × item features | not applicable | **0.5790** | **no**, notebook 05 only |
 
-Ganhos com intervalo de 95% (bootstrap pareado): V1.1 sobre V1, +0,0031 (+0,0029 a +0,0034); V2 sobre V1.1, +0,0076
-(+0,0070 a +0,0081); V2.1 sobre V2, +0,0035 (+0,0031 a +0,0039), repetido com três sementes.
+Gains with 95% intervals (paired bootstrap): V1.1 over V1, +0.0031 (+0.0029 to +0.0034); V2 over V1.1, +0.0076
+(+0.0070 to +0.0081); V2.1 over V2, +0.0035 (+0.0031 to +0.0039), repeated with three seeds.
 
-![Recall@20 por variante no notebook 01](assets/06_baselines.png)
+![Recall@20 by variant in notebook 01](assets/06_baselines.png)
 
-## Do notebook ao pacote
+## From notebook to package
 
-| No notebook | No pacote | Onde ver |
+| In the notebook | In the package | Where to look |
 |---|---|---|
-| células em sequência | um comando por etapa | [`cli.py`](src/session_recommender/cli.py) |
-| parâmetros no topo do código | YAML validado com Pydantic v2 (parte deles ainda está no código) | [`configs/`](configs/), [`config.py`](src/session_recommender/config.py) |
-| tabelas sem contrato | schema conferido na entrada e na saída | [`schema.py`](src/session_recommender/schema.py) |
-| "a nota subiu" | aprovação só com o intervalo do ganho acima de zero | [`evaluate.py`](src/session_recommender/evaluate.py) |
-| "no meu notebook funciona" | testes e paridade com os dados reais | [`tests/`](tests/), [`parity/`](parity/) |
-| parquets soltos | versão publicada, com volta atrás | [`store.py`](src/session_recommender/store.py) |
-| previsão em lote | a mesma função `recommend` no lote e na API | [`recommend.py`](src/session_recommender/recommend.py), [`api.py`](src/session_recommender/api.py) |
-| adotar a melhor nota | teste A/B com regra escrita antes | [`experiment.py`](src/session_recommender/experiment.py) |
+| cells run in sequence | one command per step | [`cli.py`](src/session_recommender/cli.py) |
+| parameters at the top of the code | YAML validated with Pydantic v2 (some are still in the code) | [`configs/`](configs/), [`config.py`](src/session_recommender/config.py) |
+| tables with no contract | schema checked on the way in and out | [`schema.py`](src/session_recommender/schema.py) |
+| "the score went up" | approval only if the whole interval of the gain is above zero | [`evaluate.py`](src/session_recommender/evaluate.py) |
+| "it works in my notebook" | tests, and parity on the real data | [`tests/`](tests/), [`parity/`](parity/) |
+| loose parquet files | a published version that can be rolled back | [`store.py`](src/session_recommender/store.py) |
+| batch prediction | the same `recommend` function in batch and in the API | [`recommend.py`](src/session_recommender/recommend.py), [`api.py`](src/session_recommender/api.py) |
+| adopt the best score | an A/B test with its rule written in advance | [`experiment.py`](src/session_recommender/experiment.py) |
 
-Os cinco notebooks, na ordem em que o modelo evoluiu:
+The five notebooks, in the order the model evolved. **The notebooks are written in Portuguese.**
 
-| Etapa | Nota | O que ensinou | Por que levou à próxima |
+| Step | Score | What it taught | Why it led to the next |
 |---|---|---|---|
-| [01 · EDA e baseline](notebooks/executados/01_eda_baseline.ipynb) | 0,4829 | popularidade pura dá 0,011; o histórico da sessão faz quase tudo | o teto do histórico é 0,484: faltavam itens de fora da sessão |
-| [02 · V1, co-visitação](notebooks/executados/02_covisitation.ipynb) | 0,5638 | o maior ganho está nas sessões de 1 evento (0,352 → 0,516) | várias escolhas das matrizes ainda não tinham sido testadas |
-| [03 · V1.1, ablações](notebooks/executados/03_ablacoes.ipynb) | 0,5670 | uma fonte nova de candidatos rende mais que ajustar uma existente | 40 vizinhos pioram as regras, mas sobem o teto: faltava saber ordenar |
-| [04 · V2, ranker](notebooks/executados/04_ranker.ipynb) | 0,5754 na metade de avaliação (V1.1: 0,5678) | para carts e orders, o sinal está em quando o item foi visto | a maior folga até o teto estava em orders: valia dizer ao modelo quais itens convertem |
-| [05 · V2.1, conversão](notebooks/executados/05_conversao.ipynb) | 0,5790 na metade de avaliação | a conversão passada do item ajuda carts e orders; os sinais novos de sessão × item, sozinhos, não | a folga que resta está em orders (0,017) e carts (0,015): faltam candidatos melhores |
+| [01 · EDA and baseline](notebooks/executados/01_eda_baseline.ipynb) | 0.4829 | popularity alone scores 0.011; session history does almost all the work | history tops out at 0.484: items from outside the session were missing |
+| [02 · V1, co-visitation](notebooks/executados/02_covisitation.ipynb) | 0.5638 | the largest gain is in one-event sessions (0.352 → 0.516) | several choices in the matrices had not been tested |
+| [03 · V1.1, ablations](notebooks/executados/03_ablacoes.ipynb) | 0.5670 | a new candidate source pays more than tuning an existing one | 40 neighbors hurt the rules but raise the ceiling: ordering was the missing piece |
+| [04 · V2, ranker](notebooks/executados/04_ranker.ipynb) | 0.5754 on the evaluation half (V1.1: 0.5678) | for carts and orders, the signal is in when the item was seen | the largest gap to the ceiling was in orders: worth telling the model which items convert |
+| [05 · V2.1, conversion](notebooks/executados/05_conversao.ipynb) | 0.5790 on the evaluation half | past item conversion helps carts and orders; the new session × item signals alone do not | the remaining gap is in orders (0.017) and carts (0.015): better candidates are needed |
 
-**O desvio no caminho.** A primeira rodada do 02 ao 04 usou matrizes com o bug das sessões curtas. A V1 marcava 0,5534, uns 0,011
-abaixo do valor relatado pela [referência](https://www.kaggle.com/code/cdeotte/candidate-rerank-model-lb-0-575) (0,5647), sem
-explicação. Corrigida, marca 0,5638, a 0,001 dela. As decisões das ablações e do ranker foram as mesmas nas duas rodadas.
+**The four ablations of notebook 03**, with the decision rule written in advance (the 95% interval of the gain entirely above zero):
 
-**As quatro ablações do notebook 03**, com a regra de decisão escrita antes (intervalo de 95% do ganho todo acima de zero):
-
-| Mudança | Ganho sobre a V1 | Decisão | O que ficou |
+| Change | Gain over V1 | Decision | What stayed |
 |---|---|---|---|
-| Matriz "vi X, depois comprei Y" | +0,0030 | adotada | a maior contribuição, com ~1,5 min de cálculo |
-| Decaimento de 1 h em clicks | +0,0001 | adotada | passa na regra, mas o efeito é mínimo |
-| Duplicata como na referência | −0,0018 | **não passou** | nossa regra é melhor |
-| 40 vizinhos em vez de 15–20 | −0,0007 | **não passou** nas regras | subiu o teto com 100 candidatos de 0,611 para 0,633 e foi aproveitada no ranker |
+| "viewed X, then bought Y" matrix | +0.0030 | adopted | the largest contribution, for ~1.5 min of compute |
+| 1 h decay on clicks | +0.0001 | adopted | passes the rule, but the effect is tiny |
+| Duplicates handled as in the reference | −0.0018 | **rejected** | our rule is better |
+| 40 neighbors instead of 15–20 | −0.0007 | **rejected** for the rules | raised the ceiling with 100 candidates from 0.611 to 0.633, so the ranker uses it |
 
-**As features do notebook 05**, medidas contra a V2. A regra, também escrita antes, valia para a V2.1: intervalo acima de zero, e ganho
-em carts e orders com as três sementes.
+**The features of notebook 05**, measured against V2. The rule, also written in advance, applied to V2.1: interval above zero, and a
+gain in carts and orders with all three seeds.
 
-| Grupo | carts | orders | O que ficou |
+| Group | carts | orders | What stayed |
 |---|---|---|---|
-| A · conversão do item nas semanas anteriores | +0,0037 | +0,0027 | quase todo o ganho em carts e orders |
-| B · sessão × item (permanência, visitas, último tipo) | +0,0003 | −0,0002 | intervalos cruzam zero |
-| **V2.1 · A + B** | +0,0038 | +0,0029 | adotada; em clicks, +0,0070, sem separar A de B e com uma semente só |
+| A · item conversion in earlier weeks | +0.0037 | +0.0027 | almost all the gain in carts and orders |
+| B · session × item (dwell, visits, last type) | +0.0003 | −0.0002 | intervals cross zero |
+| **V2.1 · A + B** | +0.0038 | +0.0029 | adopted; in clicks, +0.0070, without separating A from B and with one seed only |
 
-Para carts e orders, uma versão só com o grupo A seria mais simples e daria quase a mesma nota.
+For carts and orders, a version with group A alone would be simpler and score almost the same.
 
-![Ganho das features de conversão](assets/v21_01_ganhos.png)
+![Gain of the conversion features](assets/v21_01_ganhos.png)
 
-**Um bug que passou pelas conferências.** A primeira rodada dos notebooks 02 a 04 montou as matrizes só com sessões de 30 eventos
-ou mais, por uma subtração em inteiro sem sinal. A V1 marcava 0,5534, cerca de 0,011 abaixo da
-[referência pública](https://www.kaggle.com/code/cdeotte/candidate-rerank-model-lb-0-575) (0,5647). Corrigido, marca 0,5638. As
-decisões das ablações e do ranker foram as mesmas nas duas rodadas. O código-fonte dos notebooks está em [`notebooks/`](notebooks/)
-e as execuções, com gráficos, em [`notebooks/executados/`](notebooks/executados/).
+**A bug that got past the checks.** The first run of notebooks 02 to 04 built the matrices only from sessions with 30 events or
+more, because of an unsigned integer subtraction. V1 scored 0.5534, about 0.011 below the
+[public reference](https://www.kaggle.com/code/cdeotte/candidate-rerank-model-lb-0-575) (0.5647). Once fixed, it scores 0.5638. The
+decisions from the ablations and the ranker were the same in both runs. The notebook sources are in [`notebooks/`](notebooks/) and
+the executed runs, with charts, in [`notebooks/executados/`](notebooks/executados/).
 
-## Arquitetura
+## Architecture
 
 ```mermaid
 flowchart TD
-    A["Eventos de sessão<br/>216,7 M no treino"] --> B["ingest<br/>JSON em blocos → Parquet"]
-    B --> C["split<br/>última semana, protocolo oficial"]
-    C --> D["build<br/>matrizes de co-visitação + populares"]
-    D --> E["train<br/>ranker, só na V2"]
-    D --> F["evaluate<br/>ganha da referência?"]
+    A["Session events<br/>216.7 M in training"] --> B["ingest<br/>JSON in blocks → Parquet"]
+    B --> C["split<br/>last week, official protocol"]
+    C --> D["build<br/>co-visitation matrices + popular items"]
+    D --> E["train<br/>ranker, V2 only"]
+    D --> F["evaluate<br/>does it beat the reference?"]
     E --> F
-    F -->|aprovada| G["publish<br/>uma pessoa decide"]
-    G --> H["serve<br/>API com divisão A/B"]
-    H --> I["analyze<br/>adotar ou manter"]
+    F -->|approved| G["publish<br/>a person decides"]
+    G --> H["serve<br/>API with A/B split"]
+    H --> I["analyze<br/>adopt or keep"]
 ```
 
-| Módulo em `src/session_recommender/` | Responsabilidade |
+| Module in `src/session_recommender/` | Responsibility |
 |---|---|
-| `ingest.py`, `split.py` | ler o arquivo original, separar validação e rótulos |
-| `covisitation.py`, `candidates.py` | matrizes e listas de candidatos |
-| `features.py`, `ranker.py` | features e LightGBM da V2 |
-| `recommend.py` | a recomendação, usada pelo lote e pela API |
-| `evaluate.py` | Recall@20 e bootstrap pareado |
-| `store.py` | artefatos, versões e publicação |
-| `api.py`, `experiment.py`, `replay.py` | serviço, teste A/B e tráfego simulado |
-| `config.py`, `schema.py`, `cli.py` | contratos e linha de comando |
+| `ingest.py`, `split.py` | read the raw file, hold out validation and labels |
+| `covisitation.py`, `candidates.py` | matrices and candidate lists |
+| `features.py`, `ranker.py` | features and LightGBM for V2 |
+| `recommend.py` | the recommendation, used by batch and by the API |
+| `evaluate.py` | Recall@20 and paired bootstrap |
+| `store.py` | artifacts, versions and publishing |
+| `api.py`, `experiment.py`, `replay.py` | service, A/B test and simulated traffic |
+| `config.py`, `schema.py`, `cli.py` | contracts and command line |
 
-A linha de comando diz **o que rodar**; o YAML diz **qual modelo**.
+The command line says **what to run**; the YAML says **which model**.
 
-## Como rodar
+## How to run
 
-Precisa de [uv](https://docs.astral.sh/uv/) e do `train.jsonl` da competição.
+You need [uv](https://docs.astral.sh/uv/) and the competition's `train.jsonl`.
 
 ```bash
 uv sync
 uv run pytest
 ```
 
-Os testes usam dados sintéticos. No macOS, o LightGBM precisa do `libomp` (`brew install libomp`).
+The tests use synthetic data. On macOS, LightGBM needs `libomp` (`brew install libomp`).
 
-Do dado bruto até a V1.1 no ar. Com os dados reais, reserve uma máquina com mais de 32 GB de memória: o `build` do pacote chegou a 30,5 GB
-([tempo e memória por comando](#paridade-com-os-notebooks)).
+From raw data to a live V1.1. With the real data, use a machine with more than 32 GB of memory: the package `build` reached 30.5 GB
+([time and memory per command](#parity-with-the-notebooks)).
 
 ```bash
 uv run session-recommender ingest data/raw/train.jsonl
@@ -152,78 +149,78 @@ uv run session-recommender publish v1_1
 uv run session-recommender serve
 ```
 
-### Em container
+### In a container
 
-A imagem roda qualquer comando do pipeline e não leva dados nem modelos, que entram como volumes:
+The image runs any pipeline command and carries no data or models, which come in as volumes:
 
 ```bash
 docker build --tag session-recommender .
-scripts/smoke_test.sh session-recommender    # pipeline inteiro com dados inventados, até uma resposta da API
+scripts/smoke_test.sh session-recommender    # whole pipeline on made-up data, up to one API response
 ```
 
 ```bash
 docker run --publish 8000:8000 --volume "$PWD/artifacts:/app/artifacts" session-recommender
 ```
 
-Numa rede com certificado próprio, passe o arquivo no build: `--secret id=ca,src=certificados.pem`.
+On a network with its own certificate, pass the file to the build: `--secret id=ca,src=certificates.pem`.
 
-O workflow de CI está em [`.github/workflows/ci.yml`](.github/workflows/ci.yml) e roda à mão, pela aba Actions.
+The CI workflow is in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and is run by hand, from the Actions tab.
 
-## Paridade com os notebooks
+## Parity with the notebooks
 
-Em 27/12/2026, o pacote repetiu as notas dos notebooks com o `train.jsonl` completo, num notebook privado do Kaggle (CPU, Python
-3.13, polars 1.35.2, LightGBM 4.6.0). A regra de aprovação foi escrita antes da rodada. **Os seis números passaram.**
+On 2026-12-27 the package reproduced the notebook scores on the full `train.jsonl`, in a private Kaggle notebook (CPU, Python 3.13,
+polars 1.35.2, LightGBM 4.6.0). The pass rule was written before the run. **All six numbers passed.**
 
-Recall@20 ponderado. A metade de avaliação é a que não treinou o ranker.
+Weighted Recall@20. The evaluation half is the one that did not train the ranker.
 
-| Item | Notebook | Pacote | Regra | Resultado |
+| Item | Notebook | Package | Rule | Result |
 |---|---|---|---|---|
-| Sessões de validação | 1.783.737 | 1.783.737 | igual | passou |
-| Sessões da metade de avaliação | 891.524 | 891.524 | igual | passou |
-| V1, validação inteira | 0,5638 | 0,56382 | igual nas 4 casas | passou |
-| V1.1, validação inteira | 0,5670 | 0,56696 | igual nas 4 casas | passou |
-| V1.1, metade de avaliação | 0,5678 | 0,56781 | igual nas 4 casas | passou |
-| V2, metade de avaliação | 0,5754 | 0,57542 | diferença de até 0,0005 | passou |
+| Validation sessions | 1,783,737 | 1,783,737 | equal | passed |
+| Evaluation half sessions | 891,524 | 891,524 | equal | passed |
+| V1, full validation | 0.5638 | 0.56382 | equal to 4 places | passed |
+| V1.1, full validation | 0.5670 | 0.56696 | equal to 4 places | passed |
+| V1.1, evaluation half | 0.5678 | 0.56781 | equal to 4 places | passed |
+| V2, evaluation half | 0.5754 | 0.57542 | within 0.0005 | passed |
 
-Ganhos medidos pelo pacote, com intervalo de 95% (bootstrap pareado): V1.1 sobre V1, +0,0031 (+0,0029 a +0,0034);
-V2 sobre V1.1, +0,0076 (+0,0071 a +0,0081).
+Gains measured by the package, with 95% intervals (paired bootstrap): V1.1 over V1, +0.0031 (+0.0029 to +0.0034);
+V2 over V1.1, +0.0076 (+0.0071 to +0.0081).
 
-### Tempo e memória por etapa
+### Time and memory per step
 
-Pico de memória do processo de cada comando.
+Peak memory of each command's process.
 
-| Comando | Tempo | Pico de memória |
+| Command | Time | Peak memory |
 |---|---|---|
-| `ingest` | 4,5 min | 9,2 GB |
-| `split` | 1,0 min | 13,4 GB |
-| `build v1` | 18,9 min | **30,5 GB** |
-| `build v1_1` | 21,4 min | 30,3 GB |
-| `build v2` | 22,3 min | 29,6 GB |
-| `train v2` | 13,4 min | 14,6 GB |
-| `evaluate v1_1` | 5,7 min | 9,1 GB |
-| `evaluate v2` | 21,3 min | 11,8 GB |
+| `ingest` | 4.5 min | 9.2 GB |
+| `split` | 1.0 min | 13.4 GB |
+| `build v1` | 18.9 min | **30.5 GB** |
+| `build v1_1` | 21.4 min | 30.3 GB |
+| `build v2` | 22.3 min | 29.6 GB |
+| `train v2` | 13.4 min | 14.6 GB |
+| `evaluate v1_1` | 5.7 min | 9.1 GB |
+| `evaluate v2` | 21.3 min | 11.8 GB |
 | **Total** | **1 h 49 min** | |
 
-**Atenção:** `build` usa quase toda a memória da máquina do Kaggle. Uma base um pouco maior já não caberia.
+**Note:** `build` uses almost all the memory of the Kaggle machine. A slightly larger dataset would not fit.
 
-### Como refazer
+### How to reproduce
 
-`KAGGLE_USER=<usuario> ./parity/push.sh sample` envia o pacote como dataset privado e compara, numa amostra de 1 a cada 100 sessões,
-as funções dos notebooks com as do pacote. `full` roda os comandos nos dados completos. A regra está em
+`KAGGLE_USER=<user> ./parity/push.sh sample` uploads the package as a private dataset and compares, on a sample of 1 in every 100
+sessions, the functions of the notebooks with those of the package. `full` runs the commands on the full data. The rule is in
 [`parity/check.py`](parity/check.py).
 
-- O `uv.lock` instala polars e LightGBM mais novos que os da rodada. O polars novo divide as metades de validação de outro jeito, e
-  as notas na metade de avaliação não se repetem com `uv sync`.
-- Vizinhos com o mesmo peso podem sair em outra ordem entre execuções: o resultado não é idêntico bit a bit.
-- Depois da rodada, a comparação de vizinhos empatados ficou mais estrita ([`parity/compare.py`](parity/compare.py)),
-  e a amostra passou de novo, com 10 de 10 testes.
+- `uv.lock` installs newer polars and LightGBM than the run used. The newer polars splits the validation halves differently, so the
+  evaluation half scores do not repeat with `uv sync`.
+- Neighbors with the same weight may come out in a different order between runs: the result is not identical bit for bit.
+- After the run, the comparison of tied neighbors was made stricter ([`parity/compare.py`](parity/compare.py)), and the sample
+  passed again, 10 of 10 tests.
 
-## Teste A/B e publicação de versões
+## A/B test and publishing
 
-**O teste A/B é simulado:** não há usuários reais.
+**The A/B test is simulated:** there are no real users.
 
-`publish` recusa uma versão que não ganhou da referência na avaliação. A V2 entra num teste A/B contra a V1.1. O
-candidato que eu recomendo é a V2.1, mas ela ainda não está no pacote:
+`publish` refuses a version that did not beat its reference in the evaluation, and a model that is not the one evaluated. V2 enters
+an A/B test against V1.1. The candidate I recommend is V2.1, but it is not in the package yet:
 
 ```bash
 uv run session-recommender build configs/v2.yaml --scope validation
@@ -231,267 +228,269 @@ uv run session-recommender train v2
 uv run session-recommender evaluate v2 --reference v1_1
 uv run session-recommender build configs/v2.yaml --scope full
 uv run session-recommender publish v2 --experiment configs/ab_v1_1_vs_v2.yaml
-uv run session-recommender serve      # reinicie a API para ela ler o teste
-uv run session-recommender replay     # em outro terminal: tráfego simulado
+uv run session-recommender serve      # restart the API so it reads the experiment
+uv run session-recommender replay     # in another terminal: simulated traffic
 uv run session-recommender analyze
-uv run session-recommender end-experiment --adopt   # ou --keep-control
+uv run session-recommender end-experiment --adopt   # or --keep-control
 ```
 
-O tráfego simulado prova que a divisão, o registro e a análise funcionam. Ele não mede efeito em vendas, porque essas pessoas nunca viram as nossas listas.
+Simulated traffic checks that the split, the logging and the analysis work. It does not measure an effect on sales, because these
+people never saw our lists.
 
-## Decisões
+## Decisions
 
-**Eu publicaria primeiro a V1.1 (co-visitação + regras)**, e testaria o ranker V2.1 contra ela num teste A/B.
-A V1.1 traz cerca de 88% do ganho total sobre o baseline (+0,085 de +0,096, nas mesmas 891.524 sessões), precisa de um pipeline
-só, e cada recomendação tem explicação ("quem viu X também comprou Y"). O ranker é claramente melhor na validação, mas ainda não
-há medida de que a diferença pague um segundo pipeline.
+**I would publish V1.1 (co-visitation + rules) first**, and test the V2.1 ranker against it in an A/B test. V1.1 brings about 88% of
+the total gain over the baseline (+0.085 of +0.096, on the same 891,524 sessions), needs a single pipeline, and its rules are easy to
+trace. The ranker is clearly better offline, but nothing shows yet that the difference pays for a second pipeline.
 
-Refiz essa escolha com os números corrigidos. A ordem não mudou, mas o candidato do teste passou a ser a V2.1: ela ganha +0,011
-da V1.1, contra +0,008 da V2, com a mesma estrutura.
+I revisited this choice with the corrected numbers. The order did not change, but the test candidate became V2.1: it gains +0.011
+over V1.1, against +0.008 for V2, with the same structure.
 
-### O que cada modelo entrega e o que custa
+### What each model delivers and what it costs
 
-| | B2 · histórico | V1.1 · regras | V2 · ranker | V2.1 · ranker + conversão |
+| | B2 · history | V1.1 · rules | V2 · ranker | V2.1 · ranker + conversion |
 |---|---|---|---|---|
-| Recall@20, metade de avaliação | 0,4831 | 0,5678 | 0,5754 | **0,5790** |
-| Preparar | contar os itens populares | ~21 min: 4 matrizes | V1.1 + ~13 min de features e treino | V1.1 + ~16 min |
-| Prever, por 1 milhão de sessões | ~14 s | ~84 s | ~25 min (inclui a lista da V1.1) | não medido em separado |
-| Uma sessão por vez, p50 / p95 | 2,4 / 3,1 ms | 15,8 / 18,1 ms | 57,6 / 67,2 ms | não medido |
-| Artefatos carregados | listas de populares | 1,15 GB de matrizes | 2,18 GB de matrizes + ~0,02 GB | os da V2 + tabela de conversão por item |
-| O que manter | uma lista de populares | 4 matrizes e as regras | tudo da V1.1, 30 features e 3 modelos | tudo da V2 e mais 14 features |
+| Recall@20, evaluation half | 0.4831 | 0.5678 | 0.5754 | **0.5790** |
+| Preparing | count popular items | ~21 min: 4 matrices | V1.1 + ~13 min of features and training | V1.1 + ~16 min |
+| Predicting, per 1 million sessions | ~14 s | ~84 s | ~25 min (includes the V1.1 list) | not measured separately |
+| One session at a time, p50 / p95 | 2.4 / 3.1 ms | 15.8 / 18.1 ms | 57.6 / 67.2 ms | not measured |
+| Artifacts loaded | popular lists | 1.15 GB of matrices | 2.18 GB of matrices + ~0.02 GB | those of V2 + item conversion table |
+| What to maintain | one popular list | 4 matrices and the rules | all of V1.1, 30 features and 3 models | all of V2 and 14 more features |
 
-- **Os tempos em lote** são de 4 CPUs do Kaggle, normalizados a partir de runs de 0,9 a 1,8 milhão de sessões. Incluem um pouco de
-  trabalho extra, como calcular as métricas.
-- **O tempo por sessão é uma aproximação**, medida em 1.000 sessões, uma de cada vez, com as matrizes em memória. Não inclui
-  rede nem pedidos simultâneos. As listas saíram iguais às do lote.
-- **O ranker V2 é ~18× mais lento que as regras em lote, mas ~4× por sessão.** A explicação provável: em lote, o custo fixo de cada
-  consulta se divide entre milhares de sessões. No lote do V2, 71% do tempo medido é o LightGBM.
-- **O tamanho dos artefatos não é a memória do serviço.** O pico do processo inteiro, com os dados carregados, foi de 26,9 GB no
-  notebook 02, 25,7 no 03, 18,6 no 04 e 21,4 no 05.
+- **Batch times** come from 4 Kaggle CPUs, normalized from runs of 0.9 to 1.8 million sessions. They include some extra work, such as
+  computing metrics.
+- **Time per session is an approximation**, measured on 1,000 sessions, one at a time, with the matrices in memory. It includes no
+  network and no concurrent requests. The lists matched the batch ones.
+- **The V2 ranker is ~18× slower than the rules in batch, but ~4× per session.** The likely reason: in batch, the fixed cost of each
+  query is spread over thousands of sessions. In the V2 batch, 71% of the measured time is LightGBM.
+- **Artifact size is not service memory.** The peak of the whole process, with data loaded, was 26.9 GB in notebook 02, 25.7 in 03,
+  18.6 in 04 and 21.4 in 05.
 
-### O ganho do ranker vale o custo?
+### Is the ranker's gain worth its cost?
 
-Em cada 1.000 itens que a métrica conta como certos, quantos a mais aparecem entre as 20 recomendações (tudo na metade de avaliação):
+Out of every 1,000 items the metric counts as relevant, how many more appear among the 20 recommendations (all on the evaluation half):
 
-| Troca | clicks | carts | orders | Custo a mais |
+| Swap | clicks | carts | orders | Extra cost |
 |---|---|---|---|---|
-| B2 → V1.1 | +194 | +99 | +59 | construir e atualizar as matrizes |
-| V1.1 → V2 | +12 | +12 | +5 | previsão ~18× mais lenta em lote, treino, 30 features |
-| V2 → V2.1 | +7 | +4 | +3 | uma tabela de conversão por item e 14 features |
+| B2 → V1.1 | +194 | +99 | +59 | building and refreshing the matrices |
+| V1.1 → V2 | +12 | +12 | +5 | prediction ~18× slower in batch, training, 30 features |
+| V2 → V2.1 | +7 | +4 | +3 | one item conversion table and 14 features |
 
-A primeira troca se paga fácil. As do ranker dependem do volume: da V1.1 para a V2.1 são 7 pedidos a mais por 1.000, muito para uma
-loja grande e pouco para uma pequena. Há também um custo que não aparece no relógio: o ranker **não substitui** as regras. Ele usa a
-lista delas como feature, então um erro nas matrizes atinge os dois.
+The first swap pays for itself easily. The ranker's depend on volume: from V1.1 to V2.1 it is 7 more orders per 1,000, a lot for a
+large store and little for a small one. There is also a cost the clock does not show: the ranker **does not replace** the rules. It
+uses their list as a feature, so a mistake in the matrices hits both.
 
-### A escolha por cenário
+### The choice by scenario
 
-| Cenário | Escolha | Motivo |
+| Scenario | Choice | Reason |
 |---|---|---|
-| Primeira versão ou equipe pequena | **V1.1** | maior parte do ganho, fácil de depurar |
-| Listas geradas em lote (e-mail, vitrine noturna) com muito volume | **V2.1** | a V2 leva ~25 min por milhão de sessões; a V2.1 deve levar um pouco mais, o que cabe numa rotina noturna |
-| Resposta em tempo real | **V1.1** primeiro | ~18 ms de cálculo no p95, contra ~67 ms da V2. O ranker não está descartado: depende da meta e de medir na API |
-| Plano B, se as matrizes falharem | **B2** | só precisa do histórico da sessão |
+| First version or a small team | **V1.1** | most of the gain, easy to debug |
+| Lists built in batch (email, nightly storefront) at high volume | **V2.1** | V2 takes ~25 min per million sessions; V2.1 should take a bit more, which fits a nightly job |
+| Real-time answers | **V1.1** first | ~18 ms of compute at p95, against ~67 ms for V2. The ranker is not ruled out: it depends on the target and on measuring the API |
+| Fallback if the matrices fail | **B2** | needs only the session history |
 
-### Limitações e onde cada um falha
+### Limitations and where each model fails
 
-Nota por número de eventos visíveis na sessão, com os quatro modelos na metade de avaliação:
+Score by number of visible events in the session, all four models on the evaluation half:
 
-| Eventos visíveis | B2 | V1.1 | V2 | V2.1 |
+| Visible events | B2 | V1.1 | V2 | V2.1 |
 |---|---|---|---|---|
-| 1 | 0,348 | 0,522 | 0,532 | 0,535 |
-| 2–3 | 0,476 | 0,596 | 0,605 | 0,609 |
-| 4–7 | 0,485 | 0,572 | 0,582 | 0,586 |
-| 8–15 | 0,495 | 0,548 | 0,559 | 0,562 |
-| 16+ | 0,524 | 0,538 | 0,545 | 0,548 |
+| 1 | 0.348 | 0.522 | 0.532 | 0.535 |
+| 2–3 | 0.476 | 0.596 | 0.605 | 0.609 |
+| 4–7 | 0.485 | 0.572 | 0.582 | 0.586 |
+| 8–15 | 0.495 | 0.548 | 0.559 | 0.562 |
+| 16+ | 0.524 | 0.538 | 0.545 | 0.548 |
 
-- **B2** só recomenda o que a pessoa já viu e completa com populares. Falha mais em sessões de 1 evento, que são 45% do total.
-- **V1.1** ajuda pouco nas sessões longas (+0,015 sobre o B2 com 16 ou mais eventos): com 20 ou mais itens únicos, a regra só
-  reordena o histórico.
-- **V2 e V2.1** ganham em todos os tamanhos na nota ponderada. Só ordenam o que as matrizes trazem: o teto dos candidatos é 0,617,
-  e a V2.1 fecha ~23% da distância entre a V1.1 e ele (a V2, ~15%). Foram treinados em uma amostra, sem ajuste de hiperparâmetros.
+- **B2** only recommends what the person already saw and fills with popular items. It fails most in one-event sessions, 45% of the total.
+- **V1.1** helps little in long sessions (+0.015 over B2 with 16 or more events): with 20 or more unique items, the rules only reorder
+  the history.
+- **V2 and V2.1** win at every length in the weighted score. They only order what the matrices bring: the candidate ceiling is 0.617,
+  and V2.1 closes ~23% of the distance between V1.1 and it (V2, ~15%). They were trained on a sample, with no hyperparameter tuning.
 
-Recall por tipo **e** tamanho, na mesma metade (B2 / V1.1 / V2 / V2.1):
+Recall by type **and** length, on the same half (B2 / V1.1 / V2 / V2.1):
 
-| Eventos visíveis | clicks | carts | orders |
+| Visible events | clicks | carts | orders |
 |---|---|---|---|
-| 1 | 0,271 / 0,524 / 0,526 / 0,533 | 0,354 / 0,521 / 0,531 / 0,535 | 0,357 / 0,522 / 0,533 / 0,536 |
-| 2–3 | 0,357 / 0,541 / 0,558 / 0,565 | 0,369 / 0,508 / 0,519 / 0,524 | 0,549 / 0,650 / 0,656 / 0,660 |
-| 4–7 | 0,377 / 0,517 / 0,538 / 0,545 | 0,315 / 0,422 / 0,436 / 0,439 | 0,588 / 0,657 / 0,662 / 0,666 |
-| 8–15 | 0,396 / 0,481 / 0,508 / 0,514 | 0,277 / 0,346 / 0,360 / 0,363 | 0,621 / 0,660 / 0,666 / 0,669 |
-| 16+ | 0,408 / 0,435 / 0,472 / 0,475 | 0,247 / 0,265 / 0,277 / 0,280 | 0,681 / 0,692 / 0,691 / 0,694 |
+| 1 | 0.271 / 0.524 / 0.526 / 0.533 | 0.354 / 0.521 / 0.531 / 0.535 | 0.357 / 0.522 / 0.533 / 0.536 |
+| 2–3 | 0.357 / 0.541 / 0.558 / 0.565 | 0.369 / 0.508 / 0.519 / 0.524 | 0.549 / 0.650 / 0.656 / 0.660 |
+| 4–7 | 0.377 / 0.517 / 0.538 / 0.545 | 0.315 / 0.422 / 0.436 / 0.439 | 0.588 / 0.657 / 0.662 / 0.666 |
+| 8–15 | 0.396 / 0.481 / 0.508 / 0.514 | 0.277 / 0.346 / 0.360 / 0.363 | 0.621 / 0.660 / 0.666 / 0.669 |
+| 16+ | 0.408 / 0.435 / 0.472 / 0.475 | 0.247 / 0.265 / 0.277 / 0.280 | 0.681 / 0.692 / 0.691 / 0.694 |
 
-- **Carts em sessões longas é o ponto fraco de todos**: o melhor resultado com 16 ou mais eventos é 0,280.
-- **Em orders de sessões longas o ranker quase não ajuda** (0,692 na V1.1, 0,691 na V2 e 0,694 na V2.1, sem intervalo de confiança
-  para esse corte). É o tipo que mais pesa na nota, e ali até o B2 chega perto.
-- **O ganho do ranker em clicks cresce com o histórico**: a V2.1 ganha +0,009 da V1.1 com 1 evento e +0,039 com 16 ou mais.
+- **Carts in long sessions is everyone's weak spot**: the best result with 16 or more events is 0.280.
+- **In orders of long sessions the ranker barely helps** (0.692 for V1.1, 0.691 for V2 and 0.694 for V2.1, with no confidence interval
+  for this cut). It is the type that weighs most in the score, and there even B2 comes close.
+- **The ranker's gain in clicks grows with history**: V2.1 gains +0.009 over V1.1 with 1 event and +0.039 with 16 or more.
 
-**Limites da avaliação, que valem para todos:**
+**Limits of the evaluation, which apply to all of them:**
 
-- As matrizes e a lista de populares usam eventos visíveis da **própria semana avaliada**, inclusive posteriores à sessão
-  prevista. É o protocolo da competição; no uso real esse futuro não existe, e a nota pode ser menor.
-- A mesma metade de avaliação serviu para decidir a V2 e a V2.1. Os intervalos ficam longe de zero, mas uma terceira amostra,
-  nunca usada, seria a prova mais limpa.
-- Itens que não aparecem no treino saem da validação. O desempenho com **produto novo** não foi medido, e a co-visitação
-  não tem como recomendar um item sem histórico.
-- Recall mede se o item que a pessoa escolheu estava na lista. Não mede se a recomendação **causou** a compra.
-- É uma loja só, em cinco semanas de 2022, sem dados de pessoas: não dá para avaliar diferenças entre grupos de clientes.
+- The matrices and the popular list use visible events from **the evaluated week itself**, including events later than the session
+  being predicted. That is the competition protocol; in real use that future does not exist, and the score may be lower.
+- The same evaluation half was used to decide V2 and V2.1. The intervals are well away from zero, but a third sample, never used,
+  would be cleaner evidence.
+- Items that do not appear in training are removed from validation. Performance on **new products** was not measured, and
+  co-visitation cannot recommend an item with no history.
+- Recall measures whether the item the person chose was in the list. It does not measure whether the recommendation **caused** the purchase.
+- It is one store, over five weeks of 2022, with no data about people: differences between customer groups cannot be assessed.
 
-### Viés de popularidade
+### Popularity bias
 
-Medido nas listas de B2, V1.1 e V2 para as mesmas 891.524 sessões de avaliação; a V2.1 não foi medida. "Mais populares" são os
-18.556 itens (1% do catálogo) com mais eventos visíveis na semana; eles concentram 42,2% dos eventos.
+Measured on the lists of B2, V1.1 and V2 for the same 891,524 evaluation sessions; V2.1 was not measured. "Most popular" means the
+18,556 items (1% of the catalog) with the most visible events in the week; they hold 42.2% of the events.
 
 | | B2 | V1.1 | V2 |
 |---|---|---|---|
-| Recomendações que vão para o 1% mais popular | 92% | 50% (clicks) · 49% (carts e orders) | 48% (clicks) · 45% (carts e orders) |
-| Vagas ocupadas pelos 20 itens mais recomendados | 86% | 1,6% (clicks) · 2,9% (carts e orders) | 1,5% a 1,6% |
-| Catálogo que aparece em alguma lista, por tipo | 32% | 54% (clicks) · 52% (carts e orders) | 54% a 55% |
+| Recommendations going to the most popular 1% | 92% | 50% (clicks) · 49% (carts and orders) | 48% (clicks) · 45% (carts and orders) |
+| Slots taken by the 20 most recommended items | 86% | 1.6% (clicks) · 2.9% (carts and orders) | 1.5% to 1.6% |
+| Catalog that appears in some list, per type | 32% | 54% (clicks) · 52% (carts and orders) | 54% to 55% |
 
-- **No B2, 86% das vagas são os mesmos 20 itens.** A nota vem do histórico; o resto da lista é igual para quase todos.
-- **A V1.1 reduz muito o viés, e o V2 reduz mais um pouco.** Nenhum o elimina: os dois ainda recomendam o 1% mais popular
-  mais do que as pessoas interagem com ele. Como cada recomendação gera novos cliques, isso pode se reforçar com o tempo.
+- **In B2, 86% of the slots are the same 20 items.** The score comes from history; the rest of the list is the same for almost everyone.
+- **V1.1 reduces the bias a lot, and V2 a bit more.** Neither removes it: both still recommend the most popular 1% more than people
+  interact with it. Since each recommendation generates new clicks, this can reinforce itself over time.
 
-### O que observar depois de publicar
+### What to watch after publishing
 
-| Sinal | Por que importa |
+| Signal | Why it matters |
 |---|---|
-| Recall por tipo e por tamanho de sessão, com os rótulos do dia seguinte | a média esconde quedas em sessões de 1 evento ou em carts |
-| Idade das matrizes e fração de itens vistos sem nenhum vizinho | catálogo novo ou matriz velha derruba as regras e o ranker juntos |
-| Fração das vagas preenchidas com populares | mostra quando o modelo está sem candidatos |
-| Fatia do 1% mais popular e cobertura do catálogo | detecta a popularidade se reforçando |
-| Distribuição das features e diferença entre o ranker e a V1.1 (só com ranker) | detecta mudança nos dados; se a diferença sumir, o ranker perdeu a razão de existir |
-| Latência p95 e taxa de erro | a única referência é o tempo de cálculo por sessão (~18 ms na V1.1, ~67 ms na V2), sem rede nem carga |
+| Recall by type and session length, with next-day labels | the average hides drops in one-event sessions or in carts |
+| Age of the matrices and share of seen items with no neighbor | a new catalog or a stale matrix takes down the rules and the ranker together |
+| Share of slots filled with popular items | shows when the model has run out of candidates |
+| Share of the most popular 1% and catalog coverage | detects popularity reinforcing itself |
+| Feature distributions and the gap between ranker and V1.1 (ranker only) | detects a change in the data; if the gap vanishes, the ranker has no reason to exist |
+| p95 latency and error rate | the only reference is compute time per session (~18 ms for V1.1, ~67 ms for V2), without network or load |
 
-### O que me faria mudar de ideia
+### What would change my mind
 
-- **Para o ranker V2.1:** um teste A/B com ganho em pedidos maior que o custo de manter o segundo pipeline, e latência p95 dentro
-  da meta. A meta e o ganho mínimo precisam ser definidos antes do teste.
-- **Para o ranker, sem A/B:** um ganho offline bem maior. As features de conversão levaram a vantagem de +0,008 para +0,011, o que
-  melhora o candidato, mas não muda a ordem. Eu não tinha escrito antes qual ganho bastaria; é um julgamento.
-- **De volta ao B2:** se, com matrizes feitas só com dados do passado, a vantagem da V1.1 encolher muito.
+- **For the V2.1 ranker:** an A/B test with a gain in orders larger than the cost of keeping the second pipeline, and p95 latency
+  within the target. The target and the minimum gain must be set before the test.
+- **For the ranker without an A/B test:** a much larger offline gain. The conversion features raised the advantage from +0.008 to
+  +0.011, which improves the candidate but does not change the order. I had not written down beforehand what gain would be enough; it
+  is a judgment call.
+- **Back to B2:** if, with matrices built from past data only, V1.1's advantage shrinks a lot.
 
-**O que continua sem medida:** latência com API e pedidos simultâneos, tempo e popularidade da V2.1, matrizes feitas só com dados
-do passado, produtos novos e o efeito causal sobre as compras.
+**Still not measured:** latency with the API and concurrent requests, V2.1's time and popularity bias, matrices built from past data
+only, new products and the causal effect on purchases.
 
-### O que não testei
+### What I did not try
 
-Não testei embeddings de itens nem modelos sequenciais. Soluções públicas que foram mais longe na OTTO juntaram similaridade de
-embeddings aos candidatos da co-visitação (a [do 3º lugar](https://github.com/cdeotte/Kaggle-OTTO-Comp) usa um XGBoost por alvo e
-rodou em 20 CPUs, 256 GB de RAM e GPU). Seria o próximo experimento: mais uma fonte de candidatos, julgada pelo teto dos candidatos
-e pela mesma regra de decisão.
+I did not try item embeddings or sequence models. Public solutions that went further on OTTO added embedding similarity to the
+co-visitation candidates (the [3rd place one](https://github.com/cdeotte/Kaggle-OTTO-Comp) uses one XGBoost per target and ran on
+20 CPUs, 256 GB of RAM and a GPU). That would be the next experiment: one more candidate source, judged by the candidate ceiling and
+the same decision rule.
 
-### O que decidiria numa loja
+### What would decide it in a store
 
-Não há dados para afirmar ganho de venda. Antes de um teste A/B, faltam definir o menor ganho que paga um segundo pipeline e a meta de
-latência. Do lado do custo: cada réplica da API carrega as matrizes (~2 GB na V2), e refazer uma versão leva ~20 min em 4 CPUs.
+There is no data to claim a gain in sales. Before an A/B test, the smallest gain that pays for a second pipeline and the latency
+target have to be set. On the cost side: each API replica loads the matrices (~2 GB for V2), and rebuilding a version takes ~20 min
+on 4 CPUs.
 
-## Escala
+## Scaling
 
-Estudo de 27/12/2026. **Nada desta seção foi implementado ou medido em Spark.** Os volumes de hoje são medidos; os de 100 GB e 1 TB e os
-tamanhos de cluster são estimativas, para serem testadas.
+A study from 2026-12-27. **Nothing in this section has been implemented or measured in Spark.** Today's volumes are measured; the
+100 GB and 1 TB ones and the cluster sizes are estimates, to be tested.
 
-### O que observamos
+### What we observed
 
-| Medido | Valor |
+| Measured | Value |
 |---|---|
-| Dados brutos (`train.jsonl`) | 11,3 GB, 216,7 milhões de eventos |
-| Eventos que entram nas matrizes (30 últimos por sessão) | 114,6 milhões |
-| Pares brutos por cruzamento de janela de 24 h (limite superior) | 2,15 bilhões |
-| Linhas das 4 matrizes, com 40 vizinhos (run do notebook) | ~156 milhões |
-| `build` de uma versão no pacote | ~20 min, pico de 30,5 GB |
-| Máquina do Kaggle | 4 CPUs, 33,7 GB |
+| Raw data (`train.jsonl`) | 11.3 GB, 216.7 million events |
+| Events that enter the matrices (last 30 per session) | 114.6 million |
+| Raw pairs per join with a 24 h window (upper bound) | 2.15 billion |
+| Rows in the 4 matrices, with 40 neighbors (notebook run) | ~156 million |
+| `build` of one version in the package | ~20 min, peak of 30.5 GB |
+| Kaggle machine | 4 CPUs, 33.7 GB |
 
-O gargalo é o cruzamento dos eventos de cada sessão entre si. Ele está no limite da memória com 11 GB de entrada: **o desenho de
-hoje não escala numa máquina só.** O corte de 30 eventos limita cada sessão a 900 pares, então o custo cresce em linha com o número
-de sessões, e não com o quadrado delas.
+The bottleneck is joining the events of each session with each other. It is at the memory limit with 11 GB of input: **today's design
+does not scale on one machine.** The 30-event cut limits each session to 900 pairs, so the cost grows linearly with the number of
+sessions, not with its square.
 
-### Antes de qualquer cluster
+### Before any cluster
 
-1. **Um cruzamento para várias matrizes.** `clicks` e `carts_orders` usam os mesmos eventos e a mesma janela; `buy_forward` é um
-   recorte deles. Hoje cada matriz refaz o cruzamento.
-2. **Reaproveitar matrizes entre versões.** V1, V1.1 e V2 recalculam configurações iguais.
-3. **Gravar cada partição em disco** e usar mais partições de item (hoje 6; o notebook usava 12).
+1. **One join for several matrices.** `clicks` and `carts_orders` use the same events and the same window; `buy_forward` is a subset
+   of them. Today each matrix redoes the join.
+2. **Reuse matrices across versions.** V1, V1.1 and V2 recompute identical configurations.
+3. **Write each partition to disk** and use more item partitions (6 today; the notebook used 12).
 
-### Como particionar
+### How to partition
 
-| Camada | Conteúdo | Partição | Organização dentro da partição |
+| Layer | Content | Partition | Layout within the partition |
 |---|---|---|---|
-| Bruta | eventos como chegam | data do evento | nenhuma |
-| Eventos | tipados e validados (Parquet ou Delta) | data do evento | por `session_id` |
-| Matrizes | `item_id, neighbor_id, weight, rank` | matriz e versão | por `item_id` |
+| Raw | events as they arrive | event date | none |
+| Events | typed and validated (Parquet or Delta) | event date | by `session_id` |
+| Matrices | `item_id, neighbor_id, weight, rank` | matrix and version | by `item_id` |
 
-- **Não particionar por `session_id` nem por `item_id`:** são milhões de valores e gerariam milhões de arquivos pequenos. Eles
-  servem para agrupar (clustering ou bucketing).
-- **Arquivos de 128 MB a 1 GB.**
-- **Cuidado com o processamento diário.** Na OTTO, uma sessão é o histórico de uma pessoa ao longo de semanas. Somar votos dia a dia
-  contaria o mesmo par duas vezes e erraria o corte dos 30 últimos eventos. Comece recalculando a janela inteira; só passe a
-  incremental se o custo exigir, comparando com o cálculo completo.
+- **Do not partition by `session_id` or `item_id`:** there are millions of values and it would create millions of small files. Use
+  them for clustering or bucketing.
+- **Files of 128 MB to 1 GB.**
+- **Careful with daily processing.** In OTTO, a session is one person's history over weeks. Adding votes day by day would count the
+  same pair twice and get the last-30-events cut wrong. Start by recomputing the whole window; move to incremental only if the cost
+  demands it, comparing against the full computation.
 
-### Como consumir com Spark
+### How to run it in Spark
 
 ```python
 events = spark.read.table("events").where(col("event_date").between(start, end))
 tail = events.withColumn("from_end", row_number().over(by_session_newest_first)).where("from_end <= 30")
 pairs = tail.repartition(n, "session_id").alias("a").join(tail.alias("b"), "session_id").where(pair_condition)
-votes = pairs.groupBy("session_id", "item_id", "neighbor_id").agg(max("weight"))  # um voto por sessão
+votes = pairs.groupBy("session_id", "item_id", "neighbor_id").agg(max("weight"))  # one vote per session
 scores = votes.groupBy("item_id", "neighbor_id").agg(sum("weight"))
 matrix = scores.withColumn("rank", row_number().over(by_item_weight_then_neighbor)).where("rank <= 40")
 ```
 
-- Ligar o Adaptive Query Execution, com o tratamento de junção desbalanceada.
-- Mirar partições de embaralhamento de 128 a 256 MB.
-- Itens muito populares concentram linhas no corte dos 40: medir o desbalanceamento e, se preciso, cortar em duas etapas.
-- Desempatar por `neighbor_id`, como hoje, e **provar a paridade com o pacote** com a mesma regra de [`parity/compare.py`](parity/compare.py).
+- Turn on Adaptive Query Execution, with skew join handling.
+- Aim for shuffle partitions of 128 to 256 MB.
+- Very popular items concentrate rows in the top-40 cut: measure the skew and, if needed, cut in two stages.
+- Break ties by `neighbor_id`, as today, and **prove parity with the package** with the same rule as [`parity/compare.py`](parity/compare.py).
 
-### Tamanho de cluster na AWS (estimativa)
+### Cluster size on AWS (estimate)
 
-EMR ou Databricks. O disco local NVMe (família `r6id`) serve ao embaralhamento.
+EMR or Databricks. Local NVMe disk (the `r6id` family) helps the shuffle.
 
-| Entrada bruta | Pares por cruzamento | Recomendação inicial |
+| Raw input | Pairs per join | Starting recommendation |
 |---|---|---|
-| 11 GB (hoje) | 2 bilhões | **sem Spark**: uma `r6i.4xlarge` (16 vCPU, 128 GB) com o pacote atual |
-| ~30 GB | ~6 bilhões | ainda uma máquina, `r6i.8xlarge` (32 vCPU, 256 GB); Spark se a janela for crescer |
-| ~100 GB | ~19 bilhões | Spark: 4 a 8 `r6id.4xlarge` (16 vCPU, 128 GB, NVMe), driver `r6i.2xlarge` |
-| ~1 TB | ~190 bilhões | Spark: 16 a 32 `r6id.4xlarge`, com escala automática e milhares de partições |
+| 11 GB (today) | 2 billion | **no Spark**: one `r6i.4xlarge` (16 vCPU, 128 GB) with the current package |
+| ~30 GB | ~6 billion | still one machine, `r6i.8xlarge` (32 vCPU, 256 GB); Spark if the window is going to grow |
+| ~100 GB | ~19 billion | Spark: 4 to 8 `r6id.4xlarge` (16 vCPU, 128 GB, NVMe), driver `r6i.2xlarge` |
+| ~1 TB | ~190 billion | Spark: 16 to 32 `r6id.4xlarge`, with autoscaling and thousands of partitions |
 
-A conta dos pares supõe o mesmo perfil de sessão de hoje. Preço e tempo não estão aqui porque não foram medidos: rodar 10 GB e
-100 GB, medir embaralhamento, disco e tempo, e então extrapolar.
+The pair count assumes today's session profile. Price and time are not here because they were not measured: run 10 GB and 100 GB,
+measure shuffle, disk and time, then extrapolate.
 
-### Base de consumo
+### Serving store
 
-Hoje a API carrega as matrizes inteiras em memória (cerca de 2 GB), e cada réplica guarda a sua cópia. Isso cresce com o catálogo.
+Today the API loads the whole matrices into memory (about 2 GB), and each replica keeps its own copy. This grows with the catalog.
 
-- **Publicar numa base chave-valor** (DynamoDB, por exemplo): chave `versão + item_id`, valor com os vizinhos das quatro matrizes.
-  São cerca de 1,86 milhão de itens.
-- **Cada pedido lê só os itens da sessão** (até 30), numa leitura em lote.
-- **Trocar de versão** muda um ponteiro, como o `publish` já faz com arquivos; a versão anterior fica para voltar atrás.
-- **Features do ranker** (popularidade e conversão por item) vão na mesma base, para treino e serviço lerem a mesma origem.
+- **Publish to a key-value store** (DynamoDB, for example): key `version + item_id`, value with the neighbors from the four matrices.
+  That is about 1.86 million items.
+- **Each request reads only the session's items** (up to 30), in one batch read.
+- **Switching versions** moves a pointer, as `publish` already does with files; the previous version stays for rollback.
+- **Ranker features** (item popularity and conversion) go to the same store, so training and serving read the same source.
 
-### Ordem sugerida
+### Suggested order
 
-1. Medir o pico por matriz.
-2. Cruzamento compartilhado e gravação por partição, repetindo a paridade.
-3. Base de consumo para a API.
-4. Spark, só quando o volume ou a janela pedirem, com paridade contra o pacote.
+1. Measure the peak per matrix.
+2. Shared join and per-partition writes, repeating the parity run.
+3. Serving store for the API.
+4. Spark, only when volume or window ask for it, with parity against the package.
 
-## Limites e próximos passos
+## Limits and next steps
 
-**Antes de um deploy real**
+**Before a real deploy**
 
-- Não há servidor, tráfego real, autenticação nem limite de pedidos. A API deve ficar atrás de um gateway.
-- A latência com API e pedidos simultâneos não foi medida.
-- As pastas de artefatos são criadas com permissão 0700. No Linux, rode o container com o mesmo usuário (`--user`).
-- Uma falha ao gravar o registro de exposição derruba a resposta da API.
-- Parte dos parâmetros que mudam o modelo está fixa no código, como a cauda de 30 eventos por sessão.
-- O ranker treina com as matrizes de validação e serve com as completas; o efeito não foi medido.
+- No server, real traffic, authentication or rate limit. The API should sit behind a gateway.
+- Latency with the API and concurrent requests was not measured.
+- Artifact folders are created with mode 0700. On Linux, run the container as the same user (`--user`).
+- A failure to write the exposure log fails the API response.
+- Some parameters that change the model are fixed in the code, such as the 30-event session tail.
+- The ranker trains with the validation matrices and serves with the full ones; the effect was not measured.
 
-**Depois**
+**Later**
 
-- Levar a V2.1 para o pacote.
-- Implementar o que está em [Escala](#escala).
+- Bring V2.1 into the package.
+- Implement what is in [Scaling](#scaling).
 
-## Dados e licença
+## Data and license
 
-- Dados: [OTTO recsys-dataset](https://github.com/otto-de/recsys-dataset), licença CC BY 4.0. Eles não estão no repositório.
+- Data: [OTTO recsys-dataset](https://github.com/otto-de/recsys-dataset), CC BY 4.0 license. It is not in the repository.
 - Download: `kaggle datasets download -d otto/recsys-dataset`.
-- Código: [Apache 2.0](LICENSE).
+- Code: [Apache 2.0](LICENSE).
