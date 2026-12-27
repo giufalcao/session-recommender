@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 
+import polars as pl
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from session_recommender.api import create_app
 from session_recommender.cli import Pipeline, main
 from session_recommender.replay import replay_sessions
+from session_recommender.schema import Scope
 from session_recommender.store import ArtifactStore, EvaluationReport
 from tests.conftest import CONFIGS, Validation
 
@@ -46,6 +48,29 @@ def test_pipeline(
     assert report["split_p_value"] > 0.001
     assert report["decision"] in ("keep_running", "keep_control")  # far from the planned sample
     assert json.loads(run("end-experiment", "--keep-control"))["control"] == "v1_1"
+
+
+def test_train_and_evaluate_read_the_split_that_was_saved(
+    raw_path: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The halves come from a hash that changes between polars versions, so only `split` may compute them."""
+    pipeline = Pipeline(tmp_path / "data", tmp_path / "artifacts")
+    pipeline.ingest(raw_path)
+    pipeline.split()
+    training = pl.read_parquet(tmp_path / "data" / "training_sessions.parquet")
+    evaluation = pl.read_parquet(tmp_path / "data" / "evaluation_sessions.parquet")
+    assert training.height and evaluation.height
+    assert not set(training["session_id"]) & set(evaluation["session_id"])
+
+    def recomputed(*_: object) -> None:
+        raise AssertionError("the halves were computed again")
+
+    monkeypatch.setattr("session_recommender.cli.halve_sessions", recomputed)
+    for name in ("v1_1", "v2"):
+        pipeline.build(CONFIGS / f"{name}.yaml", Scope.VALIDATION)
+    pipeline.train("v2")
+    report = json.loads(pipeline.evaluate("v2", "v1_1"))
+    assert report["sessions"] == evaluation.height
 
 
 def approve(path: Path) -> None:

@@ -45,7 +45,16 @@ class Pipeline:
     def split(self) -> str:
         past, held_out = split_by_time(self._read("events"))
         visible, labels = truncate_sessions(held_out)
-        for name, table in {"past": past, "visible": visible, "labels": labels}.items():
+        # The halves are saved because their hash changes between polars versions.
+        training_ids, evaluation_ids = halve_sessions(visible)
+        tables = {
+            "past": past,
+            "visible": visible,
+            "labels": labels,
+            "training_sessions": training_ids,
+            "evaluation_sessions": evaluation_ids,
+        }
+        for name, table in tables.items():
             write_table(table, self._data / f"{name}.parquet")
         return f"{visible['session_id'].n_unique():,} validation sessions"
 
@@ -70,7 +79,7 @@ class Pipeline:
         if ranker is None:
             raise ValueError(f"{name} has no ranker to train")
         visible, labels = self._read("visible"), self._read_labels()
-        training_ids, _ = halve_sessions(visible)
+        training_ids = self._read_session_ids("training_sessions")
         sampled = select_training_sessions(training_ids, labels, ranker.click_training_sessions)
         sessions = visible.join(sampled, on="session_id", how="semi", maintain_order="left")
         features = in_chunks(sessions, partial(build_training_features, artifacts=artifacts))
@@ -84,7 +93,9 @@ class Pipeline:
         reference = self._load_trained(reference_name)
         visible, labels = self._read("visible"), self._read_labels()
         if candidate.ranker_models or reference.ranker_models:
-            _, evaluation_ids = halve_sessions(visible)  # the other half trained the ranker
+            evaluation_ids = self._read_session_ids(
+                "evaluation_sessions"
+            )  # the other half trained the ranker
             visible = visible.join(evaluation_ids, on="session_id", how="semi", maintain_order="left")
             labels = labels.join(evaluation_ids, on="session_id", how="semi", maintain_order="left")
         candidate_hits, reference_hits = (
@@ -116,7 +127,7 @@ class Pipeline:
 
     def replay(self, url: str, sessions: int, concurrency: int) -> str:
         visible = self._read("visible")
-        _, evaluation_ids = halve_sessions(visible)
+        evaluation_ids = self._read_session_ids("evaluation_sessions")
         selected = visible.join(
             evaluation_ids.head(sessions), on="session_id", how="semi", maintain_order="left"
         )
@@ -152,6 +163,9 @@ class Pipeline:
 
     def _read(self, name: str) -> pl.DataFrame:
         return validate_table(pl.read_parquet(self._data / f"{name}.parquet"), EVENTS, name)
+
+    def _read_session_ids(self, name: str) -> pl.DataFrame:
+        return pl.read_parquet(self._data / f"{name}.parquet")
 
     def _read_labels(self) -> pl.DataFrame:
         return validate_table(pl.read_parquet(self._data / "labels.parquet"), LABELS, "labels")
