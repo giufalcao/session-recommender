@@ -136,7 +136,7 @@ uv run pytest
 
 The tests use synthetic data. On macOS, LightGBM needs `libomp` (`brew install libomp`).
 
-From raw data to a live V1.1. With the real data, use a machine with more than 32 GB of memory: the package `build` reached 30.5 GB
+From raw data to a live V1.1. With the real data, use a machine with more than 32 GB of memory: the package `build` reached 30.9 GB
 ([time and memory per command](#parity-with-the-notebooks)).
 
 ```bash
@@ -170,7 +170,7 @@ The CI workflow is in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and
 ## Parity with the notebooks
 
 On 2026-12-27 the package reproduced the notebook scores on the full `train.jsonl`, in a private Kaggle notebook (CPU, Python 3.13,
-polars 1.35.2, LightGBM 4.6.0). The pass rule was written before the run. **All six numbers passed.**
+polars 1.35.2, LightGBM 4.6.0), with the code of commit 858a54b. The pass rule was written before the run. **All six numbers passed.**
 
 Weighted Recall@20. The evaluation half is the one that did not train the ranker.
 
@@ -192,15 +192,15 @@ Peak memory of each command's process.
 
 | Command | Time | Peak memory |
 |---|---|---|
-| `ingest` | 4.5 min | 9.2 GB |
-| `split` | 1.0 min | 13.4 GB |
-| `build v1` | 18.9 min | **30.5 GB** |
-| `build v1_1` | 21.4 min | 30.3 GB |
-| `build v2` | 22.3 min | 29.6 GB |
-| `train v2` | 13.4 min | 14.6 GB |
-| `evaluate v1_1` | 5.7 min | 9.1 GB |
-| `evaluate v2` | 21.3 min | 11.8 GB |
-| **Total** | **1 h 49 min** | |
+| `ingest` | 4.6 min | 9.5 GB |
+| `split` | 1.0 min | 13.5 GB |
+| `build v1` | 19.1 min | 30.3 GB |
+| `build v1_1` | 22.3 min | 30.8 GB |
+| `build v2` | 23.1 min | **30.9 GB** |
+| `train v2` | 13.1 min | 14.6 GB |
+| `evaluate v1_1` | 6.0 min | 9.2 GB |
+| `evaluate v2` | 24.0 min | 11.7 GB |
+| **Total** | **1 h 53 min** | |
 
 **Note:** `build` uses almost all the memory of the Kaggle machine. A slightly larger dataset would not fit.
 
@@ -398,7 +398,7 @@ A study from 2026-12-27. **Nothing in this section has been implemented or measu
 | Events that enter the matrices (last 30 per session) | 114.6 million |
 | Raw pairs per join with a 24 h window (upper bound) | 2.15 billion |
 | Rows in the 4 matrices, with 40 neighbors (notebook run) | ~156 million |
-| `build` of one version in the package | ~20 min, peak of 30.5 GB |
+| `build` of one version in the package | ~20 min, peak of 30.9 GB |
 | Kaggle machine | 4 CPUs, 33.7 GB |
 
 The bottleneck is joining the events of each session with each other. It is at the memory limit with 11 GB of input: **today's design
